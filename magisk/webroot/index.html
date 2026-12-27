@@ -1,0 +1,1332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fnn 控制面板</title>
+<style>
+  :root{
+    --text:#eef1f7; --dim:#8b95aa; --faint:#5f6980; --line:rgba(255,255,255,.07);
+    --accent:#5aa9ff; --accent-soft:rgba(90,169,255,.15);
+    --green:#38d39f; --red:#ff7b87; --amber:#f5c451;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"HarmonyOS Sans SC","MiSans","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px 16px;
+    font-family:var(--sans); color:var(--text); background:#05070b;
+    -webkit-font-smoothing:antialiased;
+  }
+  [hidden]{display:none !important}
+  code{font-family:var(--mono); font-size:10.5px; color:#9aa4b8; background:rgba(255,255,255,.05); padding:1px 4px; border-radius:4px}
+
+  .phone{
+    --accent:#5aa9ff; --accent-soft:rgba(90,169,255,.15);
+    position:relative; width:390px; height:min(846px,calc(100vh - 48px)); min-height:620px;
+    display:flex; flex-direction:column; overflow:hidden;
+    background:#0a0d14; border:1px solid rgba(255,255,255,.09); border-radius:46px;
+    box-shadow:0 24px 60px -28px rgba(0,0,0,.85),0 0 0 8px #0b0e14,0 0 0 9px rgba(255,255,255,.05);
+  }
+
+  /* 顶部加载条：只用 transform，避免触发布局 */
+  .progress{position:absolute; top:0; left:0; width:100%; height:2px; z-index:10; opacity:0; background:var(--accent); transform:scaleX(.3); transform-origin:left center; transition:opacity .15s; pointer-events:none}
+  .phone.busy .progress{opacity:1; animation:loadbar 1s linear infinite}
+  @keyframes loadbar{0%{transform:translateX(-45%) scaleX(.35)}50%{transform:translateX(15%) scaleX(.55)}100%{transform:translateX(100%) scaleX(.35)}}
+
+  /* 状态栏（演示用，真机 ksu 环境下隐藏） */
+  .statusbar{position:relative; z-index:2; flex:0 0 auto; height:46px; display:flex; align-items:flex-end; justify-content:space-between; padding:0 26px 4px; font-size:13px; font-weight:650; letter-spacing:.02em}
+  .sb-right{display:flex; align-items:center; gap:6px}
+  .battery{position:relative; display:inline-block; width:22px; height:11px; border:1px solid rgba(255,255,255,.5); border-radius:3.5px}
+  .battery i{position:absolute; inset:1.5px; width:66%; background:#e9edf6; border-radius:1.5px}
+  .battery::after{content:""; position:absolute; right:-3px; top:3px; width:2px; height:5px; background:rgba(255,255,255,.5); border-radius:0 1px 1px 0}
+
+  /* 头部 */
+  .apphead{position:relative; z-index:2; flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; padding:8px 18px 12px; gap:10px}
+  .brand{display:flex; align-items:center; gap:8px; font-size:21px; font-weight:760; letter-spacing:-.01em}
+  .ver{font-family:var(--mono); font-size:9.5px; font-weight:500; color:var(--dim); border:1px solid rgba(255,255,255,.12); border-radius:999px; padding:2px 6px; letter-spacing:.02em}
+  .device{font-size:11px; color:var(--faint); margin-top:3px; letter-spacing:.02em; max-width:230px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .daemon{display:flex; align-items:center; gap:6px; font-size:11px; color:#7fe3c2; background:rgba(56,211,159,.09); border:1px solid rgba(56,211,159,.22); padding:5px 10px; border-radius:999px; white-space:nowrap; flex:none}
+  .daemon i{width:6px; height:6px; border-radius:50%; background:var(--green)}
+  .daemon.off{color:#9aa4b8; background:rgba(255,255,255,.04); border-color:rgba(255,255,255,.1)}
+  .daemon.off i{background:#5f6980}
+
+  /* 滚动区 */
+  .pages{position:relative; z-index:1; flex:1; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding:0 14px 20px; scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.16) transparent}
+  .pages::-webkit-scrollbar{width:4px}
+  .pages::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16); border-radius:4px}
+
+  .page{display:none}
+  .page.on{display:block}
+
+  /* 启动 / 错误占位 */
+  .boot{display:none; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:10px; padding:56px 22px 40px; min-height:420px}
+  .phone.app-loading .boot{display:flex}
+  .phone.app-loading .page{display:none !important}
+  .boot-spin{width:26px; height:26px; border-radius:50%; border:2px solid rgba(255,255,255,.12); border-top-color:var(--accent); animation:spin .9s linear infinite}
+  .phone.no-bridge .boot-spin{display:none}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .boot-title{font-size:14px; font-weight:650}
+  .boot-sub{font-size:12px; line-height:1.75; color:var(--dim); max-width:290px; word-break:break-word}
+  .boot .ghost{margin-top:4px}
+
+  /* 卡片：纯色平面，不用阴影/渐变/模糊，降低滚动重绘成本 */
+  .card{background:#10151f; border:1px solid var(--line); border-radius:18px; padding:14px; margin-bottom:10px}
+  .card-head{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px}
+  .card-head .card-title{margin-bottom:0}
+  .card-title{font-size:14px; font-weight:680; letter-spacing:.01em}
+  .hint{font-size:11px; color:var(--faint); white-space:nowrap}
+  .sub{font-size:12px; color:var(--dim); margin-top:4px; line-height:1.5; word-break:break-word}
+  .card-foot{font-size:11px; color:var(--faint); line-height:1.65; margin-top:12px; padding-top:10px; border-top:1px dashed rgba(255,255,255,.07); word-break:break-word}
+  .card-foot.plain{margin-top:0; padding-top:0; border-top:0}
+  .note{margin:0; font-size:12px; line-height:1.7; color:#8b95aa}
+
+  /* 模式切换 */
+  .seg{display:grid; grid-template-columns:repeat(4,1fr); gap:6px; background:#0b0f17; padding:5px; border-radius:14px; border:1px solid var(--line)}
+  .seg button{appearance:none; border:0; background:transparent; color:var(--dim); font-family:inherit; font-size:14px; font-weight:620; padding:10px 0; border-radius:10px; cursor:pointer}
+  .seg button.on{background:var(--accent); color:#08111a}
+  .mode-desc{margin:12px 2px 0; font-size:12.5px; line-height:1.7; color:#9aa4b8}
+  .bench-count{font-family:var(--mono); font-size:11.5px; color:var(--accent); white-space:nowrap}
+  .benchbar{display:none; height:4px; margin-top:12px; border-radius:4px; background:rgba(255,255,255,.08); overflow:hidden}
+  .benchbar.on{display:block}
+  .benchbar-fill{height:100%; width:100%; border-radius:4px; background:var(--accent)}
+
+  /* 频率区间 */
+  .freq + .freq{margin-top:15px; padding-top:14px; border-top:1px solid rgba(255,255,255,.05)}
+  .freq-head{display:flex; align-items:baseline; justify-content:space-between; gap:10px}
+  .freq-name{font-size:13px; font-weight:620}
+  .freq-name em{font-style:normal; font-weight:500; font-size:10.5px; color:var(--faint); margin-left:6px; letter-spacing:.02em}
+  .freq-val{font-family:var(--mono); font-size:12px; font-weight:600; color:var(--accent); white-space:nowrap}
+  .freq-val.na{color:var(--faint)}
+  .freq-track{position:relative; height:8px; margin-top:10px; border-radius:999px; background:rgba(255,255,255,.075)}
+  .freq-fill{position:absolute; top:0; bottom:0; border-radius:999px; background:var(--accent)}
+  .freq-meta{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px}
+  .tags{display:flex; flex-wrap:wrap; gap:5px}
+  .tag{font-family:var(--mono); font-size:9.5px; color:#9aa4b8; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.06); padding:2px 6px; border-radius:6px; white-space:nowrap}
+  .freq-range{font-family:var(--mono); font-size:9.5px; color:#4f5870; white-space:nowrap}
+
+  /* 内存 */
+  .mem-grid{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+  .mem-item{display:flex; flex-direction:column; gap:3px; padding:8px 10px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.04); border-radius:11px}
+  .mem-k{font-family:var(--mono); font-size:9.5px; color:#6b7590; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .mem-v{font-family:var(--mono); font-size:13px; font-weight:600; color:#e9edf6}
+  .mem-v.dim{font-family:var(--sans); font-size:11.5px; font-weight:500; color:#5c6579}
+
+  .linkcard{display:flex; align-items:center; justify-content:space-between; gap:10px}
+  .ghost{appearance:none; background:transparent; border:1px solid rgba(255,255,255,.13); color:var(--text); font-family:inherit; font-size:12px; padding:8px 12px; border-radius:11px; cursor:pointer; white-space:nowrap}
+  .ghost:active{border-color:var(--accent); color:var(--accent)}
+  .ghost.sm{padding:6px 9px; font-size:11px; border-radius:9px}
+
+  /* 开关 */
+  .switch{appearance:none; flex:0 0 auto; position:relative; width:46px; height:27px; padding:0; border-radius:999px; border:1px solid rgba(255,255,255,.09); background:#222a3a; cursor:pointer; transition:background .15s,border-color .15s}
+  .switch::after{content:""; position:absolute; top:2px; left:2px; width:21px; height:21px; border-radius:50%; background:#8b94a8; transition:left .15s,background .15s}
+  .switch.on{background:var(--accent); border-color:transparent}
+  .switch.on::after{left:21px; background:#08111a}
+
+  /* 选项胶囊 */
+  .chips{display:flex; flex-wrap:wrap; gap:7px; margin-top:14px}
+  .chips.disabled{opacity:.35; pointer-events:none}
+  .chip{appearance:none; font-family:inherit; font-size:12px; color:var(--dim); background:#0f141d; border:1px solid rgba(255,255,255,.09); padding:8px 14px; border-radius:999px; cursor:pointer}
+  .chip.on{color:var(--accent); border-color:var(--accent); background:var(--accent-soft); font-weight:620}
+
+  /* 应用页 */
+  .app-page .note{margin:0 0 12px}
+  .fg-bar{display:flex; align-items:center; gap:10px; background:#0b1019; border:1px solid rgba(255,255,255,.06); border-radius:14px; padding:10px 11px; margin-bottom:12px}
+  .fg-bar.on{border-color:var(--accent); background:var(--accent-soft)}
+  .fg-dot{flex:none; width:7px; height:7px; border-radius:50%; background:#4a5367; margin-top:2px}
+  .fg-bar.on .fg-dot{background:var(--accent)}
+  .fg-main{flex:1; min-width:0}
+  .fg-label{font-size:10px; color:#68728a; letter-spacing:.04em}
+  .fg-pkg{font-family:var(--mono); font-size:11.5px; color:#e8edf6; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .fg-sub{font-size:10.5px; line-height:1.55; color:#8b95aa; margin-top:3px}
+  .fg-sub.dim{color:#566079}
+  .fg-sub .warn{color:var(--amber)}
+  .app-toolbar{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px}
+  .app-search{margin-bottom:8px}
+  .app-search input{width:100%; min-width:0; font-family:inherit; font-size:12px; color:var(--text); background:#0b1018; border:1px solid rgba(255,255,255,.1); border-radius:10px; padding:9px 10px; outline:none}
+  .app-search input::placeholder{color:#4f5870}
+  .app-search input:focus{border-color:var(--accent)}
+  .app-row{display:flex; align-items:center; gap:8px; padding:8px; border-radius:14px; border:1px solid transparent}
+  .app-row + .app-row{margin-top:3px}
+  .app-row.active{border-color:var(--accent); background:var(--accent-soft)}
+  .app-ico{flex:none; width:36px; height:36px; border-radius:11px; display:grid; place-items:center; font-size:14px; font-weight:700}
+  .app-info{flex:1; min-width:0}
+  .app-name{font-size:13px; font-weight:620; color:#eef2f9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .app-pkg{font-family:var(--mono); font-size:10.5px; color:#77819a; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .rule-mode{appearance:none; flex:none; width:78px; font-family:inherit; font-size:11px; color:#cfd6e4; background:#0b1018; border:1px solid rgba(255,255,255,.1); border-radius:9px; padding:6px 4px; outline:none; cursor:pointer}
+  .rule-mode option{background:#10151f; color:#eef1f7}
+  .empty{font-size:11.5px; color:#5a6479; text-align:center; padding:16px 0; line-height:1.7}
+  .add-row{display:grid; grid-template-columns:1fr 76px 56px; gap:6px; margin-top:12px}
+  .add-row input,.add-row select{width:100%; min-width:0; font-family:inherit; font-size:12px; color:var(--text); background:#0b1018; border:1px solid rgba(255,255,255,.1); border-radius:10px; padding:9px 9px; outline:none}
+  .add-row input::placeholder{color:#4f5870}
+  .add-row input:focus,.add-row select:focus{border-color:var(--accent)}
+  .add-row select option{background:#10151f; color:#eef1f7}
+  .add-row button{appearance:none; border:0; border-radius:10px; background:var(--accent); color:#08111a; font-family:inherit; font-size:12.5px; font-weight:700; cursor:pointer}
+  .clear-row{display:flex; justify-content:flex-end; margin-top:10px}
+  .linkbtn{appearance:none; background:transparent; border:0; padding:6px 0; font-family:inherit; font-size:11px; color:#7b859b; cursor:pointer; text-decoration:underline; text-decoration-color:rgba(255,255,255,.18); text-underline-offset:3px}
+  .linkbtn:active{color:#ff9aa4}
+  .linkbtn:disabled{opacity:.35; cursor:default; pointer-events:none}
+
+  /* 状态页 */
+  .kv{display:flex; justify-content:space-between; align-items:flex-start; gap:14px; padding:8px 0}
+  .kv + .kv{border-top:1px solid rgba(255,255,255,.045)}
+  .kv-k{flex:none; font-size:12px; color:#77819a; padding-top:1px}
+  .kv-v{font-size:12px; font-weight:550; line-height:1.5; color:#e2e8f3; text-align:right; word-break:break-word}
+  .ops{font-family:var(--mono); font-size:11px; line-height:1.85; max-height:150px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.14) transparent}
+  .ops-line{display:flex; gap:7px; align-items:baseline}
+  .ops-time{flex:none; color:#495268}
+  .ops-sym{flex:none; width:10px; text-align:center; color:#6b7590}
+  .ops-line.ok .ops-sym{color:var(--green)}
+  .ops-line.fail .ops-sym{color:var(--red)}
+  .ops-text{color:#c7cfdd; word-break:break-all}
+  .ops-detail{color:#ff8e9a; font-size:10.5px; padding-left:50px; word-break:break-all; white-space:pre-wrap}
+  .ops-empty{font-size:11.5px; color:#566079; line-height:1.7}
+  .logs{background:#070b12; border:1px solid rgba(255,255,255,.05); border-radius:12px; padding:10px 12px; max-height:196px; overflow-y:auto; font-family:var(--mono); font-size:10.5px; line-height:1.85; scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.14) transparent}
+  .log-raw{color:#98a2b6; word-break:break-all; white-space:normal}
+  .danger-btn{appearance:none; width:100%; margin-top:12px; font-family:inherit; font-size:12.5px; font-weight:620; color:#ff8e9a; background:rgba(255,92,108,.09); border:1px solid rgba(255,92,108,.28); border-radius:12px; padding:11px 0; cursor:pointer}
+  .danger-btn:active{background:rgba(255,92,108,.16)}
+
+  /* 底部导航 */
+  .tabbar{position:relative; z-index:3; flex:0 0 auto; display:grid; grid-template-columns:repeat(4,1fr); min-height:68px; padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px)); border-top:1px solid rgba(255,255,255,.07); background:#0a0e15}
+  .tab{appearance:none; position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; background:transparent; border:0; color:#5d6780; font-family:inherit; font-size:10px; cursor:pointer}
+  .tab.on{color:var(--accent)}
+  .tab.on::before{content:""; position:absolute; top:-1px; width:22px; height:2px; border-radius:2px; background:var(--accent)}
+  .tab svg{width:21px; height:21px}
+
+  /* 轻提示 */
+  .toast{position:absolute; z-index:9; left:50%; bottom:86px; transform:translateX(-50%); max-width:88%; padding:9px 15px; border-radius:999px; background:rgba(28,35,50,.97); border:1px solid rgba(255,255,255,.1); color:#eef1f7; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; opacity:0; pointer-events:none; transition:opacity .16s}
+  .toast.show{opacity:1}
+
+  @media (max-width:480px){
+    body{padding:0; display:block; background:#0a0d14}
+    .phone{width:100%; height:100dvh; min-height:0; border-radius:0; border:0; box-shadow:none}
+  }
+
+  /* 真机全屏（KernelSU/APatch 注入 window.ksu）：隐藏演示用状态栏，只保留顶部挖孔安全留白 */
+  .phone.ksu .statusbar{visibility:hidden}
+</style>
+</head>
+<body>
+<div class="phone app-loading" id="phone">
+  <div class="progress"></div>
+
+  <div class="statusbar">
+    <span id="clock">--:--</span>
+    <div class="sb-right">
+      <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor" aria-hidden="true"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="4.5" y="5.5" width="3" height="6.5" rx="1"/><rect x="9" y="3" width="3" height="9" rx="1"/><rect x="13.5" y=".5" width="3" height="11.5" rx="1"/></svg>
+      <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M1 4.2a10 10 0 0 1 14 0"/><path d="M3.4 6.8a6.4 6.4 0 0 1 9.2 0"/><circle cx="8" cy="10" r="1.3" fill="currentColor" stroke="none"/></svg>
+      <span class="battery"><i></i></span>
+    </div>
+  </div>
+
+  <header class="apphead">
+    <div>
+      <div class="brand">Fnn <span class="ver" id="ver">v?</span></div>
+      <div class="device" id="device-name">正在读取设备…</div>
+    </div>
+    <div class="daemon off" id="daemon-pill"><i></i><span>连接中</span></div>
+  </header>
+
+  <main class="pages" id="pages">
+    <!-- 启动 / 错误 -->
+    <div class="boot" id="boot">
+      <div class="boot-spin"></div>
+      <div class="boot-title" id="boot-title">正在读取模块状态…</div>
+      <div class="boot-sub" id="boot-sub"></div>
+      <button type="button" class="ghost" id="boot-retry" hidden>重试</button>
+    </div>
+
+    <!-- ============ 调度 ============ -->
+    <section class="page on" id="page-perf">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">性能模式</div>
+          <div class="hint" id="ctl-hint">内置 · 本模块接管</div>
+        </div>
+        <div class="seg" id="seg">
+          <button type="button" data-mode="normal">普通</button>
+          <button type="button" data-mode="powersave">省电</button>
+          <button type="button" data-mode="gaming">游戏</button>
+          <button type="button" data-mode="benchmark">跑分</button>
+        </div>
+        <p class="mode-desc" id="mode-desc"></p>
+        <div class="benchbar" id="benchbar"><div class="benchbar-fill" id="bench-fill"></div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">频率区间</div>
+          <div class="hint">按真机频点表计算</div>
+        </div>
+        <div id="freqs"></div>
+        <div class="card-foot">min 向上取档 / max 向下取档；显式 MHz 目标优先（无精确档时取不超过目标的最高档）· 改 <code>profiles/*.conf</code> 后自动重算</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">内存微调</div>
+          <div class="hint" id="mem-hint">—</div>
+        </div>
+        <div class="mem-grid" id="mem-grid"></div>
+        <div class="card-foot" id="mem-foot"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">内置调度</div>
+          <div class="hint">不依赖外部模块</div>
+        </div>
+        <p class="note">CPU、GPU、刷新率、触控采样率与内存微调全部由本模块直接写入设备节点；不委托 fas-rs / Uperf / Scene，也不会改动这些模块的配置。</p>
+      </div>
+
+      <div class="card linkcard">
+        <div>
+          <div class="card-title">应用独立模式</div>
+          <div class="sub" id="app-sum" style="margin-top:5px"></div>
+        </div>
+        <button type="button" class="ghost" data-goto="apps">管理 →</button>
+      </div>
+    </section>
+
+    <!-- ============ 显示 ============ -->
+    <section class="page" id="page-display">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">刷新率</div>
+            <div class="sub" id="ref-status"></div>
+          </div>
+          <button type="button" class="switch" id="ref-switch" aria-label="刷新率开关"></button>
+        </div>
+        <div class="chips" id="ref-chips"></div>
+        <div class="card-foot" id="ref-foot"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">触控采样率</div>
+            <div class="sub" id="touch-status"></div>
+          </div>
+          <button type="button" class="switch" id="touch-switch" aria-label="触控采样率开关"></button>
+        </div>
+        <div class="chips" id="touch-chips"></div>
+        <div class="card-foot" id="touch-foot"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">说明</div>
+          <div class="hint">显示层</div>
+        </div>
+        <p class="note">刷新率同时走 settings 与 SurfaceFlinger 两条通道，能写几条生效几条；触控按平台候选节点表写入，未命中的节点自动跳过。覆盖值存在 <code>state/</code> 目录，优先于模式配置，切模式不会丢。</p>
+      </div>
+    </section>
+
+    <!-- ============ 应用 ============ -->
+    <section class="page app-page" id="page-apps">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">应用独立模式</div>
+            <div class="sub" id="app-state"></div>
+          </div>
+          <button type="button" class="switch" id="apps-switch" aria-label="应用独立模式开关"></button>
+        </div>
+        <p class="note">每个应用都有模式：用户应用默认普通模式，进入时自动切到所选模式，离开恢复进入前的模式；在应用内手动切过模式，离开前不再自动接管。</p>
+        <div id="fg-bar"></div>
+      </div>
+
+      <div class="card">
+        <div class="app-toolbar">
+          <div class="card-title">用户应用 <span class="hint" id="app-count"></span></div>
+          <button type="button" class="ghost sm" id="app-scan">重新扫描</button>
+        </div>
+        <div class="app-search"><input id="app-filter" placeholder="搜索应用 / 包名" spellcheck="false" autocomplete="off"></div>
+        <div class="app-list" id="app-rows"></div>
+        <div class="add-row">
+          <input id="app-pkg" placeholder="手动输入包名（如系统应用）" spellcheck="false" autocomplete="off">
+          <select id="app-mode" aria-label="规则模式">
+            <option value="normal">普通</option>
+            <option value="powersave">省电</option>
+            <option value="gaming">游戏</option>
+            <option value="benchmark">跑分</option>
+          </select>
+          <button type="button" id="app-add">添加</button>
+        </div>
+        <div class="clear-row"><button type="button" class="linkbtn" id="app-clear">全部重置为普通</button></div>
+        <div class="card-foot" id="app-foot"></div>
+      </div>
+    </section>
+
+    <!-- ============ 状态 ============ -->
+    <section class="page" id="page-status">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">状态摘要</div>
+          <div class="hint">sched json</div>
+        </div>
+        <div id="status-rows"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">本次操作</div>
+          <div class="hint">通过 WebUI 执行</div>
+        </div>
+        <div class="ops" id="ops"></div>
+        <div class="card-foot">每次操作都调用模块里的 <code>sched</code>，完成后重新读取状态；标 ✗ 的会附上 stderr。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">运行日志</div>
+          <div class="hint">log/sched.log 末尾</div>
+        </div>
+        <div class="logs" id="logs"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">恢复基线</div>
+          <div class="hint">首次运行自动抓取</div>
+        </div>
+        <p class="note">还原 CPU / GPU 频率、刷新率设置与 SF 强制、触控节点、内存 vm 参数与应用接管状态。</p>
+        <button type="button" class="danger-btn" id="restore-btn">恢复基线（sched restore）</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button type="button" class="tab on" data-tab="perf">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 17a7.5 7.5 0 1 1 15 0"/><path d="M12 13.5 15.2 9.2"/><circle cx="12" cy="13.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+      <span>调度</span>
+    </button>
+    <button type="button" class="tab" data-tab="display">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.6"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg>
+      <span>显示</span>
+    </button>
+    <button type="button" class="tab" data-tab="apps">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></svg>
+      <span>应用</span>
+    </button>
+    <button type="button" class="tab" data-tab="status">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11"/><circle cx="4.4" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="4.4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.4" cy="17.5" r="1" fill="currentColor" stroke="none"/></svg>
+      <span>状态</span>
+    </button>
+  </nav>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  var MODE_META = {
+    normal:    { label:'普通', color:'#5aa9ff', soft:'rgba(90,169,255,.15)' },
+    powersave: { label:'省电', color:'#3ddc97', soft:'rgba(61,220,151,.15)' },
+    gaming:    { label:'游戏', color:'#ff8a3d', soft:'rgba(255,138,61,.15)' },
+    benchmark: { label:'跑分', color:'#ff5c6c', soft:'rgba(255,92,108,.15)' }
+  };
+  var MODE_ORDER = ['normal', 'powersave', 'gaming', 'benchmark'];
+  var MEM_KEYS = ['swappiness', 'dirty_ratio', 'dirty_bg_ratio', 'writeback_cs', 'expire_cs', 'vfs_cache_pressure'];
+  var FIND_CMD = 'for d in /data/adb/modules/perf-sched /data/adb/modules_update/perf-sched; do [ -f "$d/sched" ] && { printf %s "$d/sched"; break; }; done';
+
+  var PHONE = document.getElementById('phone');
+  var BRIDGE = !!(window.ksu && typeof window.ksu.exec === 'function');
+  var DATA = null;
+  var SCHED_BIN = '';
+  var BUSY = false;
+  var POLLING = false;
+  var REQ = 0;
+  var OPS = [];
+  var ACTIVE_TAB = 'perf';
+  var APP_FILTER = '';
+  var SCAN_TTL = 300;
+  var SCAN_BUSY = false;
+  var LAST_SCAN_TRY = -1e15;
+  var benchBase = null;
+  var benchPending = false;
+  var pollTimer = null;
+
+  /* ---------------- 工具 ---------------- */
+  function $(id){ return document.getElementById(id); }
+  function pad2(n){ return (n < 10 ? '0' : '') + n; }
+  function hhmm(d){ return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function fmtTime(sec){ sec = Math.max(0, Math.floor(sec)); return pad2(Math.floor(sec / 60)) + ':' + pad2(sec % 60); }
+  function esc(s){
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function textOf(el, s){
+    if (el && el._t !== s){ el._t = s; el.textContent = s; }
+  }
+  function htmlOf(el, s){
+    if (el && el._h !== s){ el._h = s; el.innerHTML = s; }
+  }
+  function setText(id, s){ textOf($(id), String(s == null ? '' : s)); }
+  function setHTML(id, s){ htmlOf($(id), s); }
+  function hexA(hex, a){
+    var n = parseInt(hex.slice(1), 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  }
+  function shq(s){ return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+  function firstLine(s){
+    s = String(s == null ? '' : s).trim();
+    if (!s) return '';
+    var lines = s.split('\n');
+    for (var i = lines.length - 1; i >= 0; i--){ if (lines[i].trim()) return lines[i].trim().slice(0, 120); }
+    return s.slice(0, 120);
+  }
+  function modeLabel(m){ return (MODE_META[m] && MODE_META[m].label) || m || '—'; }
+  function validPkg(p){ return /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(p); }
+  function safePkg(p){ return /^[A-Za-z0-9_.]+$/.test(p); }
+  function ctxMode(){
+    if (!DATA) return 'normal';
+    if (MODE_META[DATA.state.mode_applied]) return DATA.state.mode_applied;
+    if (MODE_META[DATA.state.mode_target]) return DATA.state.mode_target;
+    return 'normal';
+  }
+  function appliedMode(){
+    return (DATA && MODE_META[DATA.state.mode_applied]) ? DATA.state.mode_applied : '';
+  }
+  function curProfile(){ return (DATA && DATA.profiles && DATA.profiles[ctxMode()]) || {}; }
+  function mhzCpu(khz){ var n = Number(khz) || 0; return n > 0 ? Math.round(n / 1000) + ' MHz' : '—'; }
+  function mhzGpu(hz){ var n = Number(hz) || 0; return n > 0 ? Math.round(n / 1e6) + ' MHz' : '—'; }
+  function cpusetSpec(v){
+    if (!v) return '默认';
+    return String(v).split(',').map(function(x){
+      x = x.replace(/\s+/g, '');
+      if (x === 'big') return '大核';
+      if (x === 'little') return '小核';
+      if (x === 'all') return '全核';
+      if (x.indexOf('little:') === 0) return '小核 ' + x.slice(7);
+      if (x.indexOf('big:') === 0) return '大核 ' + x.slice(4);
+      return x;
+    }).join('+');
+  }
+  function cpusetBrief(cs){
+    if (!cs) return '—';
+    var parts = [];
+    var map = [['top-app','前台重负载'],['foreground','前台'],['background','后台']];
+    for (var i = 0; i < map.length; i++){
+      if (cs[map[i][0]]) parts.push(map[i][1] + ' ' + cs[map[i][0]]);
+    }
+    return parts.length ? parts.join(' · ') : '系统默认';
+  }
+  function fmtCpuRange(o){
+    if (!o || !(Number(o.min) > 0) || !(Number(o.max) > 0)) return '—';
+    if (Number(o.min) === Number(o.max)) return Math.round(Number(o.min) / 1000) + ' MHz 锁定';
+    return Math.round(Number(o.min) / 1000) + '–' + Math.round(Number(o.max) / 1000) + ' MHz';
+  }
+  function fmtGpuRange(o){
+    if (!o || !(Number(o.min) > 0) || !(Number(o.max) > 0)) return '—';
+    if (Number(o.min) === Number(o.max)) return Math.round(Number(o.min) / 1e6) + ' MHz 锁定';
+    return Math.round(Number(o.min) / 1e6) + '–' + Math.round(Number(o.max) / 1e6) + ' MHz';
+  }
+
+  var toastTimer = null;
+  function toast(msg){
+    var el = $('toast');
+    el.textContent = String(msg == null ? '' : msg);
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 2200);
+  }
+
+  /* ---------------- 与模块通信 ---------------- */
+  function ksuExec(cmd){
+    return new Promise(function(resolve){
+      if (!BRIDGE){ resolve({ errno:-127, stdout:'', stderr:'未检测到 window.ksu' }); return; }
+      var name = '__ps_cb_' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+      var settled = false;
+      function finish(res){
+        if (settled) return;
+        settled = true;
+        clearTimeout(tm);
+        try { delete window[name]; } catch(e){ window[name] = undefined; }
+        resolve(res);
+      }
+      var tm = setTimeout(function(){ finish({ errno:-124, stdout:'', stderr:'命令执行超时（25 秒）' }); }, 25000);
+      window[name] = function(errno, stdout, stderr){
+        var n = Number(errno);
+        finish({ errno: isNaN(n) ? -1 : n, stdout: stdout == null ? '' : String(stdout), stderr: stderr == null ? '' : String(stderr) });
+      };
+      try {
+        window.ksu.exec(cmd, '{}', name);
+      } catch(e){
+        finish({ errno:-1, stdout:'', stderr: String((e && e.message) || e) });
+      }
+    });
+  }
+  function schedCmd(args){ return 'sh ' + shq(SCHED_BIN) + ' ' + args; }
+  function setBusy(on){
+    BUSY = !!on;
+    PHONE.classList.toggle('busy', BUSY);
+  }
+
+  async function reload(){
+    var my = ++REQ;
+    var res = await ksuExec(schedCmd('json'));
+    if (res.errno !== 0){
+      throw new Error(firstLine(res.stderr || res.stdout) || ('sched json 退出码 ' + res.errno));
+    }
+    var txt = String(res.stdout || '').trim();
+    var a = txt.indexOf('{');
+    var b = txt.lastIndexOf('}');
+    if (a < 0 || b < a) throw new Error('模块返回的不是 JSON：' + txt.slice(0, 80));
+    if (a > 0 || b < txt.length - 1) txt = txt.slice(a, b + 1);
+    var j = JSON.parse(txt);
+    if (!j || !j.state || !j.profiles) throw new Error('JSON 字段不完整');
+    if (my !== REQ) return false;   // 有更新的读取在途，丢弃旧结果
+    DATA = j;
+    resetBench();
+    PHONE.classList.remove('app-loading');
+    render();
+    return true;
+  }
+
+  async function runAction(args, afterMsg){
+    if (!BRIDGE || BUSY) return false;
+    setBusy(true);
+    var res;
+    try {
+      res = await ksuExec(schedCmd(args));
+      OPS.push({
+        t: hhmm(new Date()),
+        text: 'sched ' + args,
+        ok: res.errno === 0,
+        detail: res.errno === 0 ? '' : (String(res.stderr || '').trim() || String(res.stdout || '').trim() || ('errno ' + res.errno))
+      });
+      if (OPS.length > 30) OPS.shift();
+      if (res.errno !== 0){
+        toast('执行失败：' + (firstLine(res.stderr) || firstLine(res.stdout) || ('errno ' + res.errno)));
+        return false;
+      }
+      await reload();
+      if (afterMsg) toast(typeof afterMsg === 'function' ? afterMsg() : afterMsg);
+      return true;
+    } catch(e){
+      toast('操作失败：' + ((e && e.message) || e));
+      return false;
+    } finally {
+      setBusy(false);
+      if (ACTIVE_TAB === 'status') renderOps();
+    }
+  }
+
+  async function manualRefresh(silent){
+    if (!BRIDGE || BUSY || !SCHED_BIN) return;
+    if (silent){
+      // 后台轮询：不加忙标记、不阻塞操作；结果由 reload() 的序号保证不覆盖新状态
+      if (POLLING) return;
+      POLLING = true;
+      try { await reload(); } catch(e){}
+      finally { POLLING = false; }
+      return;
+    }
+    setBusy(true);
+    try {
+      await reload();
+      toast('状态已刷新');
+    } catch(e){
+      toast('读取失败：' + ((e && e.message) || e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function confirmClick(btn, normalText, confirmText, action){
+    if (btn.dataset.armed === '1'){
+      btn.dataset.armed = '0';
+      btn.textContent = normalText;
+      clearTimeout(btn._t);
+      action();
+      return;
+    }
+    btn.dataset.armed = '1';
+    btn.textContent = confirmText;
+    clearTimeout(btn._t);
+    btn._t = setTimeout(function(){
+      btn.dataset.armed = '0';
+      btn.textContent = normalText;
+    }, 3200);
+  }
+
+  /* ---------------- 跑分倒计时 ---------------- */
+  function resetBench(){
+    benchPending = false;
+    var st = DATA.state;
+    var p = DATA.profiles[st.mode_applied];
+    if (st.mode_applied === 'benchmark' && st.bench_remaining > 0 && p && Number(p.benchmark_timeout) > 0){
+      benchBase = { rem: st.bench_remaining, ts: Date.now(), total: Number(p.benchmark_timeout) };
+    } else {
+      benchBase = null;
+    }
+  }
+  function benchRemain(){
+    if (!benchBase) return null;
+    var el = Math.floor((Date.now() - benchBase.ts) / 1000);
+    return Math.max(0, benchBase.rem - el);
+  }
+  function updateBench(rem){
+    var el = $('bench-count');
+    var fill = $('bench-fill');
+    if (el && rem !== null) textOf(el, fmtTime(rem) + ' 后自动回退普通模式');
+    var w = benchBase ? Math.max(0, Math.min(100, rem / benchBase.total * 100)) : 0;
+    if (fill && fill._w !== w){ fill._w = w; fill.style.width = w + '%'; }
+  }
+
+  /* ---------------- 渲染：头部 ---------------- */
+  function renderHead(){
+    var meta = MODE_META[ctxMode()] || MODE_META.normal;
+    if (PHONE._accent !== meta.color){
+      PHONE._accent = meta.color;
+      PHONE.style.setProperty('--accent', meta.color);
+      PHONE.style.setProperty('--accent-soft', meta.soft);
+    }
+    setText('ver', 'v' + (DATA.version || '?'));
+    var devModel = (DATA.device && DATA.device.model) ? DATA.device.model : '';
+    textOf($('device-name'), devModel || DATA.platform.name || DATA.platform.id || '未知平台');
+    var pill = $('daemon-pill');
+    var on = !!DATA.state.daemon_running;
+    var cls = 'daemon' + (on ? '' : ' off');
+    if (pill._cls !== cls){ pill._cls = cls; pill.className = cls; }
+    htmlOf(pill, on ? '<i></i><span>守护中</span>' : '<i></i><span>守护未运行</span>');
+  }
+
+  /* ---------------- 渲染：调度页 ---------------- */
+  function freqRow(name, chip, cfg, full, valText, tags){
+    var hi = full ? Number(full[1]) : 0;
+    var lo = full ? Number(full[0]) : 0;
+    var ok = cfg && Number(cfg.min) > 0 && Number(cfg.max) > 0 && hi > lo;
+    var locked = ok && Number(cfg.min) === Number(cfg.max);
+    var l = 0, w = 0;
+    if (ok){
+      var p1 = (Number(cfg.min) - lo) / (hi - lo) * 100;
+      var p2 = (Number(cfg.max) - lo) / (hi - lo) * 100;
+      w = Math.max(p2 - p1, 1.6);
+      l = Math.max(0, Math.min(p1, 100 - w));
+    }
+    var tagHtml = (tags || []).filter(Boolean).map(function(t){ return '<span class="tag">' + esc(t) + '</span>'; }).join('');
+    var rangeText = '档位 —';
+    if (ok){
+      if (hi >= 1e7) rangeText = '档位 ' + Math.round(lo / 1e6) + '–' + Math.round(hi / 1e6) + ' MHz';
+      else rangeText = '档位 ' + Math.round(lo / 1000) + '–' + Math.round(hi / 1000) + ' MHz';
+    }
+    return '<div class="freq">' +
+      '<div class="freq-head">' +
+        '<div class="freq-name">' + esc(name) + (chip ? '<em>' + esc(chip) + '</em>' : '') + '</div>' +
+        '<div class="freq-val' + (ok ? '' : ' na') + '">' + esc(ok ? valText : '—') + '</div>' +
+      '</div>' +
+      '<div class="freq-track"><div class="freq-fill' + (locked ? ' locked' : '') + '" style="left:' + l.toFixed(2) + '%;width:' + (ok ? w.toFixed(2) : '0') + '%"></div></div>' +
+      '<div class="freq-meta"><div class="tags">' + tagHtml + '</div><span class="freq-range">' + rangeText + '</span></div>' +
+    '</div>';
+  }
+
+  function renderPerf(){
+    var st = DATA.state;
+    var mode = ctxMode();
+    var applied = appliedMode();
+    var p = curProfile();
+    var cpu = DATA.cpu || {};
+
+    var segBtns = document.querySelectorAll('#seg button');
+    for (var i = 0; i < segBtns.length; i++){
+      segBtns[i].classList.toggle('on', segBtns[i].dataset.mode === applied);
+    }
+
+    var desc = $('mode-desc');
+    var isBench = false;
+    if (!applied){
+      htmlOf(desc, esc('尚未初始化：还没有应用过任何模式。点选上方模式即可开始（首次应用会自动保存基线快照）。'));
+    } else if (mode === 'benchmark'){
+      isBench = true;
+      htmlOf(desc, '全核 performance 锁最高频，GPU 锁 ' + esc(mhzGpu(p.gpu && p.gpu.max)) + '；<span class="bench-count" id="bench-count"></span>');
+    } else if (mode === 'powersave'){
+      htmlOf(desc, esc('schedutil 更积极回落低频，小核 ' + mhzCpu(p.little && p.little.min) + '–' + mhzCpu(p.little && p.little.max) +
+        '，大核 ' + mhzCpu(p.big && p.big.min) + '–' + mhzCpu(p.big && p.big.max) + '；GPU ' + fmtGpuRange(p.gpu) +
+        '；刷新率 60Hz，触控保持默认。'));
+    } else if (mode === 'gaming'){
+      var extra = '';
+      if (p.gpu && p.gpu.adrenoboost !== '' && p.gpu.adrenoboost != null) extra = ' + boost ' + p.gpu.adrenoboost;
+      var cset = '';
+      if (p.cpuset && p.cpuset.enabled){
+        cset = '；线程亲和性：前台重负载 ' + cpusetSpec(p.cpuset.top_app) +
+          '、前台 ' + cpusetSpec(p.cpuset.foreground) + '、后台 ' + cpusetSpec(p.cpuset.background);
+      }
+      htmlOf(desc, esc('schedutil 积极升频' +
+        (p.little && p.little.hispeed > 0 ? '（小核 hispeed ' + mhzCpu(p.little.hispeed) + '）' : '') +
+        '，GPU 保底 ' + mhzGpu(p.gpu && p.gpu.min) + extra + '；刷新率与触控按模式配置' + cset + '。'));
+    } else {
+      htmlOf(desc, esc('schedutil 按负载升频，小核上限 ' + mhzCpu(p.little && p.little.max) +
+        '，大核上限 ' + mhzCpu(p.big && p.big.max) + '；GPU ' + fmtGpuRange(p.gpu) + '；内存保持系统默认。'));
+    }
+
+    var pBench = DATA.profiles.benchmark || {};
+    var timeout = Number(pBench.benchmark_timeout) || 0;
+    var bar = $('benchbar');
+    var showBar = !!(isBench && timeout > 0 && st.bench_remaining >= 0);
+    if (bar._on !== showBar){ bar._on = showBar; bar.classList.toggle('on', showBar); }
+    if (isBench){
+      var bc = $('bench-count');
+      if (timeout <= 0){
+        if (bc) textOf(bc, '未设置自动回退（BENCHMARK_TIMEOUT=0）');
+      } else if (st.bench_remaining < 0){
+        if (bc) textOf(bc, '无超时限制');
+      } else {
+        var rem = benchRemain();
+        if (rem === null) rem = Math.max(0, st.bench_remaining);
+        updateBench(rem);
+      }
+    }
+
+    var little = p.little || {}, big = p.big || {}, gpu = p.gpu || {};
+    var lTags = [little.governor || '—'];
+    if (little.up_limit) lTags.push('up ' + little.up_limit + 'µs');
+    if (Number(little.hispeed) > 0) lTags.push('hispeed ' + mhzCpu(little.hispeed));
+    var bTags = [big.governor || '—'];
+    if (big.up_limit) bTags.push('up ' + big.up_limit + 'µs');
+    if (Number(big.hispeed) > 0) bTags.push('hispeed ' + mhzCpu(big.hispeed));
+    var gTags = [gpu.governor || '—'];
+    if (gpu.adrenoboost !== '' && gpu.adrenoboost != null) gTags.push('boost ' + gpu.adrenoboost);
+    if (gpu.force_on) gTags.push('强制常开');
+
+    setHTML('freqs',
+      freqRow('小核集群', 'CPU LITTLE', little, (cpu.little || {}).range, fmtCpuRange(little), lTags) +
+      freqRow('大核集群', 'CPU BIG', big, (cpu.big || {}).range, fmtCpuRange(big), bTags) +
+      freqRow('GPU', 'KGSL / devfreq', gpu, (cpu.gpu || {}).range, fmtGpuRange(gpu), gTags));
+
+    var vm = p.vm || [];
+    setHTML('mem-grid', MEM_KEYS.map(function(k, idx){
+      var v = vm[idx];
+      var isEmpty = (v === '' || v == null);
+      return '<div class="mem-item"><span class="mem-k">' + k + '</span>' +
+        (isEmpty ? '<span class="mem-v dim">系统默认</span>' : '<span class="mem-v">' + esc(String(v)) + '</span>') +
+      '</div>';
+    }).join(''));
+    setText('mem-hint', (DATA.mem.total_gib || '?') + ' GiB · ' + (DATA.mem.capacity_gb || '?') + 'GB 档 · ' + (DATA.mem.vendor || '颗粒未检测到'));
+    setText('mem-foot', '当前生效：' + (DATA.mem.applied || '无记录') + ' · 不改 zram 容量、不清缓存、不杀后台');
+
+    var sw = DATA.switches;
+    var sum;
+    var appN = Math.max(DATA.apps.length, (DATA.installed || []).length);
+    if (!sw.app) sum = '已关闭 · ' + appN + ' 个应用';
+    else if (st.app_active) sum = '已接管 ' + (appLabel(st.app_active) || st.app_active) + ' → ' + modeLabel(st.mode_applied) + '模式';
+    else sum = '已开启 · ' + appN + ' 个应用 · 每个应用都有模式';
+    setText('app-sum', sum);
+  }
+
+  /* ---------------- 渲染：显示页 ---------------- */
+  function refreshChip(value, label, on){
+    return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-ref="' + esc(value) + '">' + esc(label) + '</button>';
+  }
+  function touchChip(value, label, on){
+    return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-touch="' + esc(value) + '">' + esc(label) + '</button>';
+  }
+  function renderDisplay(){
+    var sw = DATA.switches;
+    var r = DATA.refresh || {};
+    var t = DATA.touch || {};
+    var p = curProfile();
+
+    // 刷新率
+    $('ref-switch').classList.toggle('on', !!sw.refresh);
+    var refStatus;
+    if (!sw.refresh) refStatus = r.override === 'off' ? '已关闭 · 已恢复系统默认' : '已在配置中关闭（REFRESH_ENABLED=0）';
+    else refStatus = r.applied ? '当前生效：' + r.applied : '已开启，等待应用';
+    setText('ref-status', refStatus);
+
+    var fpsSet = [];
+    (r.modes || []).forEach(function(pair){
+      var fps = Math.round(Number(pair[1]));
+      if (fps > 0 && fpsSet.indexOf(fps) < 0) fpsSet.push(fps);
+    });
+    var pRefresh = String(p.refresh == null ? '' : p.refresh);
+    if (/^[0-9]+$/.test(pRefresh) && fpsSet.indexOf(Number(pRefresh)) < 0) fpsSet.push(Number(pRefresh));
+    if (/^[0-9]+$/.test(String(r.override || '')) && fpsSet.indexOf(Number(r.override)) < 0) fpsSet.push(Number(r.override));
+    fpsSet.sort(function(a, b){ return a - b; });
+    var effRef = sw.refresh ? String(r.override || pRefresh || 'max') : '';
+    var refHtml = refreshChip('max', '最高', effRef === 'max') + refreshChip('auto', '自动', effRef === 'auto');
+    fpsSet.forEach(function(fps){ refHtml += refreshChip(String(fps), String(fps), effRef === String(fps)); });
+    setHTML('ref-chips', refHtml);
+    var refChips = $('ref-chips');
+    refChips.classList.toggle('disabled', !sw.refresh);
+    var refFoot = '覆盖值：' + (r.override ? r.override : '无（跟随模式配置 REFRESH=' + (p.refresh || '—') + '）');
+    if (!(r.modes && r.modes.length)) refFoot += ' · 未解析到显示模式列表，指定 fps 可能只写 settings';
+    setText('ref-foot', refFoot);
+
+    // 触控
+    $('touch-switch').classList.toggle('on', !!sw.touch);
+    var touchStatus;
+    if (!sw.touch) touchStatus = t.override === 'off' ? '已关闭 · 已恢复基线' : '已在配置中关闭（TOUCH_ENABLED=0）';
+    else touchStatus = t.applied ? '当前生效：' + t.applied : '已开启，等待应用';
+    setText('touch-status', touchStatus);
+
+    var effTouch = sw.touch ? String(t.override || p.touch || 'normal') : '';
+    setHTML('touch-chips', touchChip('max', '最高采样', effTouch === 'max') + touchChip('normal', '默认', effTouch === 'normal'));
+    $('touch-chips').classList.toggle('disabled', !sw.touch);
+    setText('touch-foot', '命中 ' + (t.hits || 0) + ' / ' + (t.candidates || 0) + ' 个候选节点 · 覆盖值：' +
+      (t.override ? t.override : '无（跟随模式配置 TOUCH=' + (p.touch || '—') + '）'));
+  }
+
+  /* ---------------- 渲染：应用页 ---------------- */
+  function renderFgBar(){
+    var st = DATA.state;
+    var sw = DATA.switches;
+    var refreshBtn = '<button type="button" class="ghost sm" data-refresh="1">刷新</button>';
+    if (st.app_active){
+      var sub;
+      if (st.app_skip === st.app_active){
+        sub = '<span class="warn">已暂停自动接管（App 内手动改过模式或跑分超时）· 当前 ' + esc(modeLabel(st.mode_applied)) + '模式</span>';
+      } else {
+        sub = '已接管 → ' + esc(modeLabel(st.mode_applied)) + '模式 · 离开后恢复 ' + esc(modeLabel(st.app_return)) + '模式';
+      }
+      setHTML('fg-bar', '<div class="fg-bar on"><div class="fg-dot"></div>' +
+        '<div class="fg-main"><div class="fg-label">当前前台（守护进程识别）</div>' +
+        '<div class="fg-pkg">' + esc(fgDisplay(st.app_active)) + '</div>' +
+        '<div class="fg-sub">' + sub + '</div></div>' + refreshBtn + '</div>');
+    } else {
+      var fg = st.foreground || '未检测到前台应用';
+      var fgListed = false;
+      if (st.foreground){
+        var instList = DATA.installed || [];
+        for (var ii = 0; ii < instList.length; ii++) if (instList[ii] === st.foreground){ fgListed = true; break; }
+        if (!fgListed){
+          var ruleList = DATA.apps || [];
+          for (var jj = 0; jj < ruleList.length; jj++) if (ruleList[jj].pkg === st.foreground){ fgListed = true; break; }
+        }
+      }
+      var extra = !sw.app ? '应用独立模式已关闭'
+        : (st.app_skip ? '已暂停自动接管（手动改过模式或跑分超时）'
+        : (fgListed ? ('已设置 ' + modeLabel(assignedMode(st.foreground)) + '模式 · 等待守护进程接管')
+                   : '当前前台不在用户应用列表（桌面 / 系统界面）'));
+      setHTML('fg-bar', '<div class="fg-bar"><div class="fg-dot"></div>' +
+        '<div class="fg-main"><div class="fg-label">当前前台（守护进程识别）</div>' +
+        '<div class="fg-pkg">' + esc(st.foreground ? fgDisplay(fg) : fg) + '</div>' +
+        '<div class="fg-sub dim">' + esc(extra) + '</div></div>' + refreshBtn + '</div>');
+    }
+  }
+
+  function appLabel(pkg){
+    var labels = (DATA && DATA.labels) || {};
+    var v = labels[pkg];
+    return (typeof v === 'string') ? v : '';
+  }
+  function fgDisplay(pkg){
+    var lbl = appLabel(pkg);
+    return lbl ? (lbl + '（' + pkg + '）') : pkg;
+  }
+  // 所有应用都有模式：用户应用默认普通模式（不再有「不接管」）
+  function assignedMode(pkg){
+    var list = (DATA && DATA.apps) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].pkg === pkg) return list[i].mode;
+    return 'normal';
+  }
+  // 已扫描的用户应用 + 规则里存在但不在扫描结果中的包（系统应用 / 已卸载残留）
+  function appUniverse(){
+    var seen = {}, list = [], i, p;
+    var inst = DATA.installed || [];
+    for (i = 0; i < inst.length; i++){
+      p = inst[i];
+      if (p && !seen[p]){ seen[p] = 1; list.push(p); }
+    }
+    var rules = DATA.apps || [];
+    for (i = 0; i < rules.length; i++){
+      p = rules[i].pkg;
+      if (p && !seen[p]){ seen[p] = 1; list.push(p); }
+    }
+    return list;
+  }
+  function fmtAge(sec){
+    if (sec < 60) return '刚刚扫描';
+    if (sec < 3600) return Math.floor(sec / 60) + ' 分钟前扫描';
+    return Math.floor(sec / 3600) + ' 小时前扫描';
+  }
+  function appRow(pkg){
+    var mode = assignedMode(pkg) || 'normal';
+    var label = appLabel(pkg);
+    var active = DATA.state.app_active === pkg;
+    var meta = MODE_META[mode] || { color:'#7d879c', soft:'rgba(125,135,156,.14)' };
+    var glyph = String(label || pkg).charAt(0).toUpperCase() || '?';
+    var opts = MODE_ORDER.map(function(m){
+      return '<option value="' + m + '"' + (m === mode ? ' selected' : '') + '>' + modeLabel(m) + '</option>';
+    }).join('');
+    var sub = (active ? '接管中 · ' : '') + modeLabel(mode) + '模式' + (label ? ' · ' + pkg : '');
+    return '<div class="app-row' + (active ? ' active' : '') + '">' +
+      '<div class="app-ico" style="color:' + meta.color + ';background:' + meta.soft + '">' + esc(glyph) + '</div>' +
+      '<div class="app-info">' +
+        '<div class="app-name">' + esc(label || pkg) + '</div>' +
+        '<div class="app-pkg">' + esc(sub) + '</div>' +
+      '</div>' +
+      '<select class="rule-mode" data-pkg="' + esc(pkg) + '" aria-label="' + esc(pkg) + ' 的模式">' + opts + '</select>' +
+    '</div>';
+  }
+
+  function maybeAutoScan(){
+    if (!BRIDGE || !DATA || SCAN_BUSY) return;
+    if (ACTIVE_TAB !== 'apps') return;
+    var ts = Number(DATA.installed_at) || 0;
+    var n = (DATA.installed || []).length;
+    var now = Math.floor(Date.now() / 1000);
+    var fresh = (n > 0 && ts > 0 && now - ts >= 0 && now - ts < SCAN_TTL);
+    if (fresh) return;
+    if (Date.now() - LAST_SCAN_TRY < 60000) return;
+    LAST_SCAN_TRY = Date.now();
+    autoScan();
+  }
+  async function autoScan(){
+    if (SCAN_BUSY || !BRIDGE) return;
+    SCAN_BUSY = true;
+    try {
+      var res = await ksuExec(schedCmd('app scan'));
+      if (res.errno === 0) await reload();
+    } catch(e){} finally { SCAN_BUSY = false; }
+  }
+
+  function renderApps(){
+    var sw = DATA.switches;
+    $('apps-switch').classList.toggle('on', !!sw.app);
+    var inst = DATA.installed || [];
+    var all = appUniverse();
+    setText('app-state', (sw.app ? '已开启' : '已关闭') + ' · ' + all.length + ' 个应用' + (sw.app ? '' : '（不自动切换）'));
+    renderFgBar();
+    setText('app-count', inst.length ? inst.length + ' 个' : '');
+
+    var q = String(APP_FILTER || '').trim().toLowerCase();
+    var rows = all.filter(function(p){
+      if (!q) return true;
+      return String(p).toLowerCase().indexOf(q) >= 0 || appLabel(p).toLowerCase().indexOf(q) >= 0;
+    });
+    setHTML('app-rows', rows.length
+      ? rows.map(appRow).join('')
+      : (all.length
+          ? '<div class="empty">没有匹配「' + esc(q) + '」的应用</div>'
+          : '<div class="empty">还没有扫描到用户应用<br>点「重新扫描」，或在下方手动输入包名添加</div>'));
+
+    var clr = $('app-clear');
+    clr.disabled = !all.length;
+    if (!all.length && clr.dataset.armed === '1'){
+      clr.dataset.armed = '0';
+      clr.textContent = '全部重置为普通';
+    }
+
+    var ts = Number(DATA.installed_at) || 0;
+    var foot;
+    if (ts > 0 && inst.length){
+      var age = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+      foot = '已扫描 ' + inst.length + ' 个用户层（三方）应用，' + fmtAge(age);
+    } else if (ts > 0){
+      foot = '上次扫描没有发现用户层应用（pm list packages -3 为空）';
+    } else {
+      foot = '尚未扫描用户应用';
+    }
+    setText('app-foot', foot + ' · 每个应用默认普通模式，选择即保存到 conf/apps.conf，守护进程每 4 秒识别前台应用');
+
+    maybeAutoScan();
+  }
+
+  /* ---------------- 渲染：状态页 ---------------- */
+  function renderOps(){
+    var box = $('ops');
+    if (!box) return;
+    if (!OPS.length){
+      htmlOf(box, '<div class="ops-empty">本次打开页面后还没有执行过操作</div>');
+      return;
+    }
+    htmlOf(box, OPS.slice().reverse().map(function(o){
+      return '<div class="ops-line ' + (o.ok ? 'ok' : 'fail') + '">' +
+        '<span class="ops-time">' + o.t + '</span>' +
+        '<span class="ops-sym">' + (o.ok ? '✓' : '✗') + '</span>' +
+        '<span class="ops-text">' + esc(o.text) + '</span>' +
+      '</div>' + (o.detail ? '<div class="ops-detail">' + esc(o.detail) + '</div>' : '');
+    }).join(''));
+  }
+
+  function liveCpuText(o){
+    if (!o || !o.dir) return '未探测到';
+    return (o.governor || '?') + ' · ' + (Number(o.min) > 0 ? fmtCpuRange(o) : '—');
+  }
+  function liveGpuText(g){
+    if (!g || !g.range || !(Number(g.range[1]) > 0)) return '未探测到';
+    var s = (g.governor || '?') + ' · ' + fmtGpuRange(g);
+    if (g.adrenoboost !== '' && g.adrenoboost != null) s += ' · boost ' + g.adrenoboost;
+    if (String(g.force_clk) === '1') s += ' · 强制常开';
+    return s;
+  }
+
+  function renderStatus(){
+    var st = DATA.state, sw = DATA.switches;
+    var mode = appliedMode();
+    var mem = DATA.mem || {}, cpu = DATA.cpu || {};
+    var rows = [
+      ['当前模式', mode ? modeLabel(mode) + '模式' + (st.mode_target && st.mode_target !== mode ? '（目标 ' + st.mode_target + '）' : '') : '未初始化'],
+      ['平台', (DATA.platform.name || '—') + (DATA.platform.id ? '（' + DATA.platform.id + '）' : '')],
+      ['小核集群', liveCpuText(cpu.little)],
+      ['大核集群', liveCpuText(cpu.big)],
+      ['GPU', liveGpuText(cpu.gpu)],
+      ['刷新率', sw.refresh ? ((DATA.refresh && DATA.refresh.applied) || '已开启') : '已关闭'],
+      ['触控采样率', sw.touch ? ((DATA.touch && DATA.touch.applied) || '已开启') : '已关闭'],
+      ['内存', (mem.total_gib || '?') + ' GiB（' + (mem.capacity_gb || '?') + 'GB 档）· 颗粒 ' + (mem.vendor || '未检测到') + (mem.zram ? ' · ' + mem.zram : '')],
+      ['内存微调', mem.applied || '—'],
+      ['线程亲和性', cpusetBrief(DATA.cpuset)],
+      ['应用独立模式', (sw.app ? '开启' : '关闭') + ' · ' + Math.max((DATA.apps || []).length, (DATA.installed || []).length) + ' 个应用' + (st.app_active ? ' · 接管中 ' + (appLabel(st.app_active) || st.app_active) : '')],
+      ['调度引擎', '内置（不依赖 fas-rs / Uperf / Scene）'],
+      ['守护进程', st.daemon_running ? '运行中（pid ' + st.daemon_pid + '）' : '未运行'],
+      ['守护重写', (sw.guard ? '开' : '关') + (sw.guard_lock_freq ? ' · 含 min/max 频率' : ' · 仅 governor / schedutil')]
+    ];
+    setHTML('status-rows', rows.map(function(r){
+      return '<div class="kv"><span class="kv-k">' + esc(r[0]) + '</span><span class="kv-v">' + esc(r[1]) + '</span></div>';
+    }).join(''));
+
+    var tail = DATA.log_tail || [];
+    setHTML('logs', tail.length
+      ? tail.map(function(l){ return '<div class="log-raw">' + esc(l) + '</div>'; }).join('')
+      : '<div class="ops-empty">暂无日志</div>');
+    renderOps();
+  }
+
+  // 只渲染当前页签；切换页签时再重渲染对应页，避免每 10 秒全量重建四页 DOM
+  function render(){
+    if (!DATA) return;
+    renderHead();
+    if (ACTIVE_TAB === 'perf') renderPerf();
+    else if (ACTIVE_TAB === 'display') renderDisplay();
+    else if (ACTIVE_TAB === 'apps') renderApps();
+    else {
+      renderStatus();
+      var lg = $('logs');
+      lg.scrollTop = lg.scrollHeight;
+    }
+  }
+
+  /* ---------------- 事件 ---------------- */
+  function switchTab(t){
+    ACTIVE_TAB = t;
+    var tabs = document.querySelectorAll('.tab');
+    for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].dataset.tab === t);
+    var pages = document.querySelectorAll('.page');
+    for (var p = 0; p < pages.length; p++) pages[p].classList.toggle('on', pages[p].id === 'page-' + t);
+    $('pages').scrollTop = 0;
+    if (DATA) render();
+  }
+
+  function bindEvents(){
+    var tabs = document.querySelectorAll('.tab');
+    for (var i = 0; i < tabs.length; i++){
+      (function(btn){
+        btn.addEventListener('click', function(){ switchTab(btn.dataset.tab); });
+      })(tabs[i]);
+    }
+
+    document.addEventListener('click', function(e){
+      var go = e.target.closest ? e.target.closest('[data-goto]') : null;
+      if (go) switchTab(go.dataset.goto);
+    });
+
+    $('seg').addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('button[data-mode]') : null;
+      if (!b || !BRIDGE) return;
+      var mode = b.dataset.mode;
+      if (!MODE_META[mode]) return;
+      runAction('mode ' + mode, function(){
+        return '当前模式：' + modeLabel((DATA && DATA.state.mode_applied) || mode) + '模式';
+      });
+    });
+
+    $('ref-switch').addEventListener('click', function(){
+      if (!BRIDGE || !DATA) return;
+      var turningOn = !DATA.switches.refresh;
+      runAction(turningOn ? 'refresh on' : 'refresh off', function(){
+        if (!DATA.switches.refresh) return DATA.refresh.override === 'off' ? '刷新率：已关闭（恢复系统默认）' : '刷新率仍为关闭：conf 里 REFRESH_ENABLED=0';
+        return '刷新率：' + (DATA.refresh.applied || '已开启');
+      });
+    });
+    $('ref-chips').addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('.chip[data-ref]') : null;
+      if (!b || !BRIDGE || !DATA || !DATA.switches.refresh) return;
+      var val = b.dataset.ref;
+      if (!/^(max|auto|[0-9]{2,3})$/.test(val)) return;
+      runAction('refresh ' + val, function(){
+        return '刷新率：' + ((DATA.refresh && DATA.refresh.applied) || '已应用');
+      });
+    });
+
+    $('touch-switch').addEventListener('click', function(){
+      if (!BRIDGE || !DATA) return;
+      var turningOn = !DATA.switches.touch;
+      runAction(turningOn ? 'touch on' : 'touch off', function(){
+        if (!DATA.switches.touch) return DATA.touch.override === 'off' ? '触控：已关闭（恢复基线）' : '触控仍为关闭：conf 里 TOUCH_ENABLED=0';
+        return '触控：' + (DATA.touch.applied || '已开启');
+      });
+    });
+    $('touch-chips').addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('.chip[data-touch]') : null;
+      if (!b || !BRIDGE || !DATA || !DATA.switches.touch) return;
+      var val = b.dataset.touch;
+      if (val !== 'max' && val !== 'normal') return;
+      runAction('touch ' + val, function(){
+        return '触控：' + ((DATA.touch && DATA.touch.applied) || '已应用');
+      });
+    });
+
+    $('apps-switch').addEventListener('click', function(){
+      if (!BRIDGE || !DATA) return;
+      var turningOn = !DATA.switches.app;
+      runAction(turningOn ? 'app on' : 'app off', function(){
+        return turningOn ? '应用独立模式已开启' : '应用独立模式已关闭';
+      });
+    });
+
+    $('fg-bar').addEventListener('click', function(e){
+      var rf = e.target.closest ? e.target.closest('[data-refresh]') : null;
+      if (!rf || !BRIDGE || BUSY) return;
+      runAction('app fg', function(){
+        return '前台：' + ((DATA.state && DATA.state.foreground) || '未检测到');
+      });
+    });
+
+    $('app-rows').addEventListener('change', function(e){
+      var sel = e.target.closest ? e.target.closest('select.rule-mode') : null;
+      if (!sel || !BRIDGE || BUSY) return;
+      var pkg = sel.dataset.pkg || '';
+      var mode = sel.value;
+      if (!safePkg(pkg) || !MODE_META[mode]) return;
+      runAction('app set ' + pkg + ' ' + mode, function(){
+        return '已切换：' + (appLabel(pkg) || pkg) + ' → ' + modeLabel(mode) + '模式';
+      });
+    });
+    $('app-scan').addEventListener('click', function(){
+      if (!BRIDGE || BUSY) return;
+      LAST_SCAN_TRY = Date.now();
+      runAction('app scan --force', function(){
+        var n = (DATA && DATA.installed) ? DATA.installed.length : 0;
+        return n ? ('已扫描到 ' + n + ' 个用户应用，应用名已更新') : '没有扫描到用户应用';
+      });
+    });
+    $('app-filter').addEventListener('input', function(){
+      APP_FILTER = this.value || '';
+      if (DATA && ACTIVE_TAB === 'apps') renderApps();
+    });
+
+    function addRule(){
+      if (!BRIDGE || BUSY) return;
+      var input = $('app-pkg');
+      var modeEl = $('app-mode');
+      var pkg = String(input.value || '').trim();
+      var mode = modeEl.value;
+      if (!validPkg(pkg)){
+        toast('包名格式不正确，例如 com.foo.game');
+        return;
+      }
+      if (!MODE_META[mode]) return;
+      runAction('app set ' + pkg + ' ' + mode, function(){
+        input.value = '';
+        return '已保存：' + pkg + ' → ' + modeLabel(mode) + '模式';
+      });
+    }
+    $('app-add').addEventListener('click', addRule);
+    $('app-pkg').addEventListener('keydown', function(e){
+      if (e.key === 'Enter'){ e.preventDefault(); addRule(); }
+    });
+
+    $('app-clear').addEventListener('click', function(){
+      if (!BRIDGE || BUSY || !DATA) return;
+      confirmClick(this, '全部重置为普通', '再点一次确认重置', function(){
+        runAction('app clear', '已重置全部应用为普通模式');
+      });
+    });
+
+    $('restore-btn').addEventListener('click', function(){
+      if (!BRIDGE || BUSY) return;
+      confirmClick(this, '恢复基线（sched restore）', '再点一次确认恢复基线', function(){
+        runAction('restore', '已恢复基线');
+      });
+    });
+
+    $('boot-retry').addEventListener('click', function(){
+      $('boot-retry').hidden = true;
+      boot();
+    });
+  }
+
+  /* ---------------- 启动 ---------------- */
+  function bootFail(title, msg){
+    PHONE.classList.remove('busy');
+    PHONE.classList.add('app-loading');
+    setText('boot-title', title);
+    setText('boot-sub', msg);
+    $('boot-retry').hidden = false;
+  }
+
+  async function boot(){
+    if (!BRIDGE){
+      PHONE.classList.add('app-loading', 'no-bridge');
+      setText('ver', 'v?');
+      setText('device-name', '未连接 Root WebUI');
+      var pill = $('daemon-pill');
+      pill.className = 'daemon off';
+      pill.innerHTML = '<i></i><span>未连接</span>';
+      setText('boot-title', '未检测到 Root WebUI 接口');
+      setText('boot-sub', '请从 KernelSU / APatch（或带 WebUI 的管理器）的模块页面点「打开」进入本页。直接用浏览器打开时没有 window.ksu，无法读取或修改设备状态。');
+      $('boot-retry').hidden = true;
+      return;
+    }
+    PHONE.classList.add('ksu');
+    try {
+      if (typeof window.ksu.fullScreen === 'function'){
+        try { window.ksu.fullScreen(true); } catch(e){}
+      }
+      setText('boot-title', '正在读取模块状态…');
+      setText('boot-sub', '');
+      PHONE.classList.add('app-loading');
+      var r = await ksuExec(FIND_CMD);
+      var bin = '';
+      if (r.errno === 0 && r.stdout){
+        var lines = String(r.stdout).trim().split('\n');
+        bin = lines[lines.length - 1].trim();
+      }
+      if (!bin || bin.charAt(0) !== '/'){
+        bootFail('未找到模块入口 sched', '请确认 Fnn 模块已安装并启用（模块 id 为 perf-sched，预期位置 /data/adb/modules/perf-sched/sched）。如刚更新模块，请重启后再打开。');
+        return;
+      }
+      SCHED_BIN = bin;
+      // 首次打开主动识别一次前台（不依赖后台守护，只在打开页面时执行一次）
+      try { await ksuExec(schedCmd('app fg')); } catch(e){}
+      await reload();
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(function(){
+        if (document.hidden || BUSY || !DATA || !SCHED_BIN) return;
+        manualRefresh(true);
+      }, 10000);
+    } catch(e){
+      bootFail('无法读取模块状态', String((e && e.message) || e) + '。请确认模块已启用且 sched 可执行，点重试。');
+    }
+  }
+
+  document.addEventListener('visibilitychange', function(){
+    if (!document.hidden && DATA && !BUSY && BRIDGE) manualRefresh(true);
+  });
+
+  $('clock').textContent = hhmm(new Date());
+
+  setInterval(function(){
+    if (!DATA || DATA.state.mode_applied !== 'benchmark' || !benchBase) return;
+    var rem = benchRemain();
+    if (ACTIVE_TAB === 'perf') updateBench(rem);
+    if (rem <= 0 && !benchPending){
+      benchPending = true;
+      setTimeout(function(){
+        if (!BUSY && BRIDGE) manualRefresh(true);
+        benchPending = false;
+      }, 1500);
+    }
+  }, 1000);
+
+  bindEvents();
+  boot();
+})();
+</script>
+</body>
+</html>

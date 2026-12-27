@@ -1,0 +1,84 @@
+#!/system/bin/sh
+# Fnn（前身 perf-sched）—— 安卓用户态调度模块（先支持 骁龙 4 Gen 1 / SM4375）
+# 三模式：normal（普通）/ gaming（游戏）/ benchmark（跑分）+ 刷新率 / 触控采样率调整
+# 纯内置调度：不依赖也不委托 fas-rs / Uperf / Scene 等外部模块。
+#
+# 用法见 usage；数据目录默认 /data/adb/perf-sched
+
+SCHED_ROOT=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+[ -n "$SCHED_ROOT" ] || SCHED_ROOT=$(dirname "$0")
+export SCHED_ROOT
+
+. "$SCHED_ROOT/lib/common.sh"
+. "$SCHED_ROOT/lib/cpu.sh"
+. "$SCHED_ROOT/lib/gpu.sh"
+. "$SCHED_ROOT/lib/display.sh"
+. "$SCHED_ROOT/lib/touch.sh"
+. "$SCHED_ROOT/lib/mem.sh"
+. "$SCHED_ROOT/lib/cpuset.sh"
+. "$SCHED_ROOT/lib/app.sh"
+. "$SCHED_ROOT/lib/mode.sh"
+. "$SCHED_ROOT/lib/web.sh"
+
+usage() {
+  cat <<'EOF'
+Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系，当前适配 SM4375）
+纯内置调度：CPU / GPU / 显示 / 触控 / 内存全部由本模块直接写入设备节点，不依赖 fas-rs / Uperf / Scene。
+
+用法: sched <命令> [参数]
+
+  mode [normal|gaming|benchmark|powersave] [--no-timeout]
+        查看 / 切换模式
+        normal    普通模式（schedutil，小核 700–1800 MHz、大核 900–1900 MHz、GPU 400–700 MHz）
+        gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 锁 700 MHz，触控与刷新率最高；
+                  并做线程亲和性安排：大核跑前台重负载、4 个小核跑前台、2 个小核跑后台）
+        benchmark 跑分模式（全核 performance 锁最高频，默认 600 秒后自动回退 normal）
+        powersave 省电模式（小核 300–1100 MHz、大核 500–1300 MHz、GPU 305–410 MHz，刷新率 60Hz）
+  refresh [on|off|max|auto|<fps>|reset]
+        查看 / 设置刷新率（可整层开关）
+        on/off=打开/关闭刷新率调整（off 恢复系统默认）  max=最高可用  auto=恢复系统默认
+        60/90/120=指定刷新率  reset=取消覆盖、跟随模式
+  touch [on|off|max|normal|reset]
+        查看 / 设置触控采样率（可整层开关；off 恢复基线，on=重新启用）
+  mem         查看内存容量 / 颗粒 / zram 与当前 vm 参数（轻量内存调度状态）
+  app [list|scan|set <包名> <模式>|del <包名>|clear|on|off|fg]
+        应用独立模式管理：每个用户应用都有模式（默认普通），进入自动切模式、离开恢复进入前的模式
+        list                          查看当前规则 / 已扫描的用户应用数量
+        scan [--force]                扫描用户层已安装应用并自动取应用名（默认 5 分钟缓存）
+                                      扫描到的应用没有规则时自动补 pkg|normal（不存在「不接管」）
+        set com.example.game gaming   给某个包绑定模式（normal|gaming|benchmark|powersave）
+        del <包名>                    用户应用重置普通模式；其他包删除规则
+        clear                         全部用户应用重置为普通模式
+        on/off                        打开/关闭应用独立模式管理
+        fg                            立即识别一次前台应用并更新 state/app_fg
+  status      当前状态摘要（模式 / 频率 / 刷新率 / 内存 / 应用接管 / 守护进程）
+  json        输出完整状态 JSON（只读；供模块 WebUI 页面使用）
+  detect      探测：平台、CPU 集群、GPU、显示模式列表、触控节点命中、内存
+  restore     恢复到首次运行前的基线（CPU/GPU/刷新率/触控/内存 vm/线程亲和性/应用接管状态）
+  init        初始化数据目录并抓取基线快照
+  daemon      前台运行守护进程（Magisk 开机脚本会后台拉起）
+  version     版本号
+
+数据目录: /data/adb/perf-sched   （日志 log/sched.log，配置 conf/sched.conf）
+EOF
+}
+
+_cmd=${1:-}
+[ $# -gt 0 ] && shift
+
+case "$_cmd" in
+  mode)    cmd_mode "$@" ;;
+  refresh) cmd_refresh "$@" ;;
+  touch)   cmd_touch "$@" ;;
+  mem)     cmd_mem "$@" ;;
+  app)     cmd_app "$@" ;;
+  status)  cmd_status "$@" ;;
+  json)    cmd_json "$@" ;;
+  detect)  cmd_detect "$@" ;;
+  restore) cmd_restore "$@" ;;
+  init)    cmd_init "$@" ;;
+  daemon)  exec sh "$SCHED_ROOT/daemon.sh" "$@" ;;
+  version|-v|--version) printf 'Fnn %s\n' "$SCHED_VERSION" ;;
+  ''|-h|--help|help) usage ;;
+  *) err "未知命令: $_cmd"; usage; exit 2 ;;
+esac

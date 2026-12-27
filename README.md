@@ -1,0 +1,489 @@
+# Fnn —— 安卓用户态性能调度模块
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+> **模块 id 仍为 `perf-sched`**（数据目录 `/data/adb/perf-sched`、模块目录 `/data/adb/modules/perf-sched`），旧版 `perf-sched` 可直接覆盖升级，无需卸载；`Fnn` 是 1.0 起的正式名称（取自芙宁娜名字首字母）。
+
+一个用纯 `sh` 写的调度模块：**四个模式**（普通 / 省电 / 游戏 / 跑分）+ **屏幕刷新率与触控采样率调整**（各带独立开关）+ **轻量内存 vm 调度** + **应用独立模式管理** + **游戏模式线程亲和性（cpuset）** + **模块内置 WebUI 控制面板**。
+CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写入设备节点，不检测、不委托、也不修改 fas-rs / Uperf / Scene 等外部管理器。
+> **当前仅适配骁龙 4 Gen 1（SM4375，俗称 4g1）**，其他骁龙 4 系 / 6 系机型尚未适配，刷入前请先确认自己的 SoC，不要直接用于其他机型。
+
+项目长期面向**骁龙 4 系 / 6 系（Adreno GPU + kgsl 驱动）**，首个适配的是**骁龙 4 Gen 1（SM4375）**；平台描述独立成文件，后续加新 SoC 只需要复制一个文件。
+
+> 当前版本 **v1.0.0**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **326 项断言**（`tests/run-tests.sh`）+ 页面端到端交互验证（含四模式按钮、游戏描述与状态页线程亲和性展示），
+> 还没有在真机上验证过——第一次上真机请先看「排障」一节。
+
+**适配 / 测试机型：红米 Note 12 5G（Redmi Note 12 5G）**
+
+| 项目 | 参数 |
+|---|---|
+| 屏幕 | 6.67 英寸三星 GOLED 直屏（中置挖孔），2400×1080，峰值 1200nit，120Hz 刷新率，全局 240Hz 触控采样率 |
+| SoC | 高通 骁龙 4 Gen 1（SM4375），2×A78 @2.0GHz + 6×A55 @1.8GHz，Adreno 619 |
+| 存储 | 8GB LPDDR4X（海力士）+ 256GB UFS 2.2（海力士） |
+| 系统 | MIUI / HyperOS（Android 13 起） |
+
+> WebUI 控制面板按 1080×2400 @ 120Hz 竖屏全屏设计（约 393×873 dp），真机全屏时隐藏演示用假状态栏、底栏预留手势安全区；页面本身用 `100dvh` + 安全区自适应，换别的机型也不会错位。
+
+## 后续计划（未实施）
+
+- **类 fas-rs 的动态调度**（按负载 / 帧率自动调频，作为「自动模式」挂到现有守护进程）仍在构思，未动工。
+- 继续补充骁龙 4 系 / 6 系其他 SoC 的平台文件；GPU 频点、cpuset 核数与内存容量会先做自适应，减少逐机型写死。
+
+## v1.0.0 更新摘要
+
+- **正式版 1.0：更名为 `Fnn`**（芙宁娜名字首字母）：模块显示名、zip 名、WebUI 标题与品牌、CLI 版本输出、文档统一为 Fnn；模块 `id` 与数据目录仍保留 `perf-sched`，旧版可直接覆盖升级，无需卸载；
+- **开源准备**：新增 `LICENSE`（MIT）、`.gitignore`、GitHub Actions 测试工作流（`.github/workflows/tests.yml`）；README 增加开源协议、AI 辅助声明与免责声明；zip 内一并附带 `LICENSE`；
+- 功能与参数与 v0.4.7 相同：四模式（普通 / 省电 / 游戏 / 跑分）+ 刷新率/触控 + 内存 vm 微调 + 应用独立管理 + 游戏模式 cpuset；回归测试 **326 项断言**全部通过。
+
+## v0.4.7 更新摘要
+
+- **游戏模式新增线程亲和性（cpuset）**：把 `top-app`（游戏主线程、渲染线程等重负载）绑到大核 `6-7`，`ui` / `foreground` 绑到小核前 4 个 `0-3`，`background` / `system-background` / `restricted` 绑到小核后 2 个 `4-5`；切离 gaming（normal / powersave / benchmark）时自动恢复到首次启用前记录的基线；守护进程会把 cpuset 节点一并纳入 `guard.spec` 定期核对重写；`/dev/cpuset` 不存在或不可写时自动跳过、不影响调频；
+- 新增 `lib/cpuset.sh`：CPU 表达式解析（`big` / `little` / `little:0-3` / `big:0` / `all` / 显式 `0-3,6-7` / 逗号组合如 `big,little:0-3`），从 cpufreq `related_cpus` 读出大小核编号（不写死），`state/cpuset_baseline` 单独保存原值；
+- `profiles/gaming.conf` 增加 `CPUSET_ENABLED` 与六个 cpuset 组的配置项，改配置即可调整分配；`sched detect` / 模式摘要 / `sched json` / WebUI（游戏模式描述 + 状态页「线程亲和性」行）均同步展示；
+- 回归测试扩到 **326 项断言**：cpuset 表达式解析、gaming 六个组的写入值、normal / powersave / benchmark 不启用、切离 gaming 恢复基线、restore 恢复并删除基线、守护规格含 cpuset、无 cpuset 目录时降级；WebUI 截图同步更新。
+
+## v0.4.6 更新摘要
+
+- **新增省电模式 `powersave`**：小核 300–1100 MHz（0–54%）、大核 500–1300 MHz（0–54%），schedutil 升频 2000µs / 降频 5000µs / hispeed 50% / boost 0；GPU 305–410 MHz；刷新率 60Hz、触控保持默认；内存 vm 保持系统默认；全局模式按钮、应用规则（`sched app set <包名> powersave`）、`sched json` 与守护进程/CLI 均已支持四模式；
+- **普通模式 GPU 上调到 400–700 MHz**（`GPU_MIN_MHZ=400`、`GPU_MAX_MHZ=700`，真机频点表两档都精确命中）；
+- **游戏模式改锁高频**：小核 1500–1800 MHz（80%–100%）、大核 1900–2000 MHz（93%–100%）、GPU 锁 700 MHz（下限与上限都是 700）；hispeed 调到 100%（负载突增直接到顶）；其余 schedutil 参数、触控/刷新率与内存微调不变；
+- 回归测试扩到 **285 项断言**，新增省电模式整套用例（CPU/GPU/schedutil/60Hz/触控/vm 恢复、JSON profile、应用规则支持 powersave）；WebUI 四按钮布局与四页签截图同步更新。
+
+## v0.4.5 更新摘要
+
+- **取消应用「不接管」状态**：扫描到的用户应用一律默认普通模式（`pkg|normal` 自动写入 `conf/apps.conf`），每个应用都有模式；应用页下拉只保留 `普通 / 游戏 / 跑分` 三项；
+- `sched app scan` 扫描后自动补齐缺失应用的默认普通规则；`sched app del <包名>` 对已扫描用户应用改为重置普通（仅对非用户包删除规则）；`sched app clear` 改为「全部重置为普通模式」；`sched init` 与守护进程启动时会为已有扫描结果做一次迁移补齐；
+- **应用页显示应用名称**：新增 `bin/app-labels.jar`（源码在 `tools/app-labels/AppLabels.java`，app_process + PackageManager 批量取应用名），扫描时一次性取完并缓存到 `state/app_labels`；WebUI 应用列表按「应用名 + 包名」显示，搜索同时匹配名称与包名，前台条与状态页也显示名称；取不到名称时回退显示包名；
+- `sched json` 新增 `labels` 字段（包名 → 应用名映射），仍保持只读；回归测试扩到 **257 项断言**，页面端到端 20 项检查通过（含按名称搜索、无「不接管」选项、下拉保存、重置二次确认、前台刷新显示名称）。
+
+## v0.4.4 更新摘要
+
+- **颗粒识别改用 `/sys/block/sda/device/vendor` + `/sys/block/sda/device/model`**：先读这两个节点并合并匹配（vendor 在前、model 在后），归一成 SK Hynix（海力士）/ Samsung（三星）/ Micron（美光）/ Kioxia（铠侠）/ SanDisk（闪迪）/ YMTC（长江存储）/ Western Digital（西数）等标签；节点不存在或读不到时回退 `ro.boot.ddr_*` 属性，仍可用 `conf/platform.local.sh` 的 `MEM_VENDOR` 覆盖；
+- `sched detect` / `sched mem` / `sched json`（`mem.vendor`）与 WebUI 内存卡片、状态页使用同一识别结果；
+- 回归测试扩到 **242 项断言**（新增 sda vendor/model 识别、vendor 为空时读 model、无节点回退 boot 属性）。
+
+## v0.4.3 更新摘要
+
+- **应用独立管理改为「自动扫描 + 点选模式」**：应用页进入时自动扫描用户层已安装应用（`pm list packages -3`，结果缓存到 `state/app_installed`，300 秒内不重复扫描，也可点「重新扫描」强制刷新），按包名列成列表，每行一个下拉选模式（v0.4.5 起只保留 普通 / 游戏 / 跑分，默认普通模式），选中即写入规则；带搜索框；规则里存在但扫描不到的系统应用/残留也会列出并管理；手动输入包名添加保留在下方；
+- 新增 `sched app scan [--force]` 子命令；`sched app list` 显示已扫描用户应用数量；`sched app off/on`、`app clear` 不再清掉 `state/app_fg`，页面始终能显示当前前台；
+- `sched json` 新增 `installed`（已扫描包名数组）与 `installed_at`（上次扫描时间），仍然只读；`APP_SCAN_TTL` 可配置缓存有效期；
+- 回归测试扩到 **239 项断言**，端到端补了自动扫描 / 下拉选模式 / 取消接管 / 搜索 / 重新扫描 / 手动添加等交互。
+
+## v0.4.2 更新摘要
+
+- **WebUI 不再卡顿**：`sched json` 改为「单个 awk 进程输出全部 JSON」，每次刷新 fork 的外部进程从 **471 个降到约 28 个**、耗时从约 0.47s 降到 **约 0.03s**；页面去掉 `backdrop-filter`、大面积渐变背景、发光与入场动画，轮询时**只重绘当前页签**、DOM 用 diff 写入；前台包名由守护进程/打开页面时缓存到 `state/app_fg`，不再每次 `dumpsys`。
+- **频率表调整**：
+  - normal：小核下限不变（15% → 700MHz）、上限拉到 **100%（1800MHz）**；大核保持 900–1900MHz；GPU 下限不变 305MHz、上限目标 **650MHz**，真机频点表没有 650 时落到「不超过 650 的最高档」**590MHz**；
+  - gaming：小核 / 大核 / GPU 的**上限全部 100% 拉满**，下限保持原默认（小核 30%→900MHz、大核 40%→1100MHz、GPU 40%→500MHz）；
+  - benchmark：不变（全核 performance 锁最高频）。
+- **纯内置调度**：删除外部管理器检测、委托、同步逻辑（`adapters/`、`lib/manager.sh`），CPU/GPU 永远由本模块直接写节点，不读写 fas-rs / Uperf / Scene 的文件。
+- **代码清理**：合并 `refresh/touch` 公共逻辑为 `cmd_override`；`read_val/read_list` 改纯 shell 内建读；`foreground_pkg` 单次 `dumpsys` 解析；显示模式列表缓存到 `state/display_modes`；删除早期的 `web/panel-mockup.html`。
+
+## 它做什么
+
+| 能力 | 说明 |
+|---|---|
+| 四模式 | `normal` 普通（日常均衡）/ `powersave` 省电（低频 + 60Hz）/ `gaming` 游戏（锁高频 + 线程亲和性）/ `benchmark` 跑分（默认 600 秒后自动回退 normal） |
+| 线程亲和性 | 游戏模式下按 cpuset 分组绑定 CPU：`top-app` 跑大核、`ui`/`foreground` 跑 4 个小核、`background`/`system-background`/`restricted` 跑 2 个小核；其他模式恢复基线；`profile` 配置可改（`CPUSET_*`） |
+| CPU | 按百分比映射到实际可用频点表设置每个集群的 governor / min / max，可调 schedutil 参数；不写死 policy 编号与频点 |
+| GPU | kgsl/devfreq 的 governor / min / max、adrenoboost、force_clk_on 等 |
+| 刷新率 | `max`（最高可用）/ `auto`（系统默认）/ 指定数值（如 60、90、120）；`settings` + `SurfaceFlinger` 双通道写入；`sched refresh off|on` 整层开关 |
+| 触控采样率 | 按平台候选节点表写「游戏模式开关 / 采样率」节点；命中不到就跳过；`sched touch off|on` 整层开关 |
+| 内存（轻量） | 只微调 6 个 `/proc/sys/vm` 参数（swappiness / 脏页阈值与回写周期 / vfs_cache_pressure）；normal 恢复系统默认；不改 zram 容量、不清缓存、不杀后台 |
+| 应用独立模式 | 自动扫描用户层已安装应用（`pm list packages -3`）并读取应用名，页面按「应用名 + 包名」列出；每个应用都有模式（默认普通，可选 普通 / 省电 / 游戏 / 跑分），规则写入 `conf/apps.conf`；进入该 App 自动切模式，离开恢复进入前的模式；内置 `sched app` 增删查、扫描与总开关 |
+| 内置调度 | CPU / GPU 始终由本模块直接写入；不检测外部管理器，不委托，也不改外部模块的配置文件 |
+| 内置 WebUI | `webroot/index.html` 单页控制面板（调度 / 显示 / 应用 / 状态 四个页签），KernelSU / APatch 模块页直接打开；全部读写走 `sched json` 与现有子命令内联执行，无需联网、无需额外 App |
+| 可恢复 | 首次运行前抓基线快照（含 cpuset 原值），`sched restore` 或 Magisk 卸载时全部还原 |
+
+## 目录结构
+
+```
+Fnn/
+├── LICENSE                # MIT 许可证
+├── .gitignore             # 忽略 dist/ 与本地文件
+├── .github/workflows/tests.yml  # CI：推送 / PR 时跑回归测试
+├── sched                  # 主入口（CLI）
+├── daemon.sh              # 守护进程：外部切模式 / 跑分超时 / 应用自动切模式 / 关键节点守护
+├── lib/
+│   ├── common.sh          # 日志、sysfs 读写、平台探测、基线快照、开关默认值
+│   ├── cpu.sh             # CPU 集群探测与调频
+│   ├── gpu.sh             # GPU（kgsl/devfreq）调频
+│   ├── display.sh         # 刷新率（settings + SurfaceFlinger 1035）+ 显示模式缓存
+│   ├── touch.sh           # 触控采样率节点
+│   ├── mem.sh             # 轻量内存 vm 调度（容量/颗粒/zram 展示 + 6 个 vm 参数）
+│   ├── cpuset.sh          # 线程亲和性（cpuset 分组绑定 CPU + 基线恢复）
+│   ├── app.sh             # 应用独立模式：前台识别、规则匹配、自动切/恢复、sched app
+│   ├── web.sh             # sched json：收集只读状态并交给 web.awk
+│   ├── web.awk            # 单进程计算频点并输出 JSON（避免上百次 fork）
+│   └── mode.sh            # 模式加载、apply 流程、各 CLI 子命令
+├── platforms/
+│   ├── sm4375.sh          # 骁龙 4 Gen 1 / 红米 Note 12 5G：拓扑、触控候选节点
+│   └── generic.sh         # 通用兜底：自动按频率分大小核，同样可用
+├── profiles/
+│   ├── normal.conf        # 普通模式参数
+│   ├── powersave.conf     # 省电模式参数
+│   ├── gaming.conf        # 游戏模式参数
+│   └── benchmark.conf     # 跑分模式参数
+├── bin/
+│   └── app-labels.jar     # 扫描时批量取应用名（app_process + dex，约 2 KB）
+├── magisk/                # module.prop / customize.sh / service.sh / uninstall.sh
+│   └── webroot/index.html # 模块内置 WebUI 控制面板（单文件，无外部依赖）
+├── tools/
+│   ├── build-magisk.sh    # 打 zip
+│   └── app-labels/AppLabels.java # 应用名 dex 源码（用 d8 编译后替换 bin/app-labels.jar）
+├── tests/run-tests.sh     # 模拟 sysfs 测试（326 项断言）
+├── screenshots/           # WebUI 四页签参考截图（不进 zip）
+└── dist/                  # 打包产物
+```
+
+## 快速上手
+
+### 方式 A：Magisk 刷入（推荐）
+
+1. 手机已 Root 并装好 Magisk / KernelSU / APatch；
+2. 把 `dist/Fnn-v1.0.0.zip` 刷入，重启；
+3. 开机会自动 `init`（抓基线）+ 进入 `normal` 模式 + 拉起守护进程；
+4. **打开控制面板**：KernelSU / APatch 在模块页点「打开 / 操作」即可进 WebUI；原生 Magisk 没有自带 WebView，
+   用 KsuWebUI 或 MMRL 选中本模块打开同一个页面（详见下文「内置 WebUI 控制面板」）；
+5. 也可以用终端切模式（需要 `su`）：
+
+```sh
+su -c 'sh /data/adb/modules/perf-sched/sched status'
+su -c 'sh /data/adb/modules/perf-sched/sched mode gaming'
+su -c 'sh /data/adb/modules/perf-sched/sched refresh 120'
+```
+
+### 方式 B：不刷模块，直接用
+
+把整个 `Fnn/` 目录推到有 root 权限的位置（如 `/data/local/tmp/Fnn`），然后：
+
+```sh
+su -c 'sh /data/local/tmp/Fnn/sched init'
+su -c 'sh /data/local/tmp/Fnn/sched mode gaming'
+```
+
+数据目录默认是 `/data/adb/perf-sched`（可用环境变量 `SCHED_HOME` 改）。
+
+### 常用命令
+
+```sh
+sched mode [normal|powersave|gaming|benchmark] [--no-timeout]   # 查看 / 切换模式
+sched refresh [on|off|max|auto|60|90|120|reset]      # 刷新率覆盖与开关（off=关闭该层并恢复系统默认）
+sched touch [on|off|max|normal|reset]                 # 触控采样率覆盖与开关（off=关闭并恢复基线）
+sched app [list|scan [--force]|set <包名> <模式>|del <包名>|clear|on|off|fg]  # 应用独立模式管理（全部应用默认普通模式）
+sched mem                                            # 内存容量 / 颗粒 / zram / 当前 vm 参数
+sched status                                         # 状态摘要
+sched json                                           # 输出完整状态 JSON（只读，供内置 WebUI 使用）
+sched detect                                         # 探测：平台 / CPU / GPU / 显示模式 / 触控节点 / 内存
+sched restore                                        # 恢复到首次运行前的基线（含 cpuset 线程亲和性）
+sched init                                           # 初始化 + 抓基线
+sched daemon                                         # 前台跑守护（调试用）
+```
+
+## 四个模式的默认参数
+
+百分比语义：**0% = 该集群最低频点，100% = 最高频点**，再按机器实际的 `scaling_available_frequencies` 取最近一档
+（min 向上取、max 向下取），所以换机型不用改频率数字。GPU 也可以直接写显式 MHz 目标（优先于百分比）。
+
+| 项目 | normal 普通 | powersave 省电 | gaming 游戏 | benchmark 跑分 |
+|---|---|---|---|---|
+| 小核 governor | schedutil | schedutil | schedutil | performance |
+| 小核 min ~ max | 15% ~ 100%（4 Gen 1：700 ~ 1800 MHz） | 0% ~ 54%（300 ~ 1100 MHz） | 80% ~ 100%（1500 ~ 1800 MHz） | 100% 锁满（1800 MHz） |
+| 大核 governor | schedutil | schedutil | schedutil | performance |
+| 大核 min ~ max | 20% ~ 94%（900 ~ 1900 MHz） | 0% ~ 54%（500 ~ 1300 MHz） | 93% ~ 100%（1900 ~ 2000 MHz） | 100% 锁满（2000 MHz） |
+| schedutil 升/降频间隔 | 系统默认 | up 2000us / down 5000us | up 500us / down 20000us | — |
+| schedutil hispeed | 系统默认 | 50% 档 | 100% 档 | — |
+| schedutil boost | 系统默认 | 0 | 1 | — |
+| GPU governor | msm-adreno-tz | msm-adreno-tz | msm-adreno-tz | performance |
+| GPU min ~ max | 400 ~ 700 MHz（显式目标，两档都精确命中） | 305 ~ 410 MHz（显式目标） | 锁 700 MHz（显式 min=max=700） | 100% 锁满（700 MHz） |
+| adrenoboost | 0 | 0 | 2 | 3 |
+| GPU force_clk_on 等 | 0 | 0 | 0 | 1 |
+| 刷新率 | max（最高可用，如 120Hz） | 60Hz | max | max |
+| 触控采样率 | normal（默认值） | normal（默认值） | max（最高） | max（最高） |
+| 内存 vm | 全部保持系统默认 | 全部保持系统默认 | swappiness 60；dirty_ratio 15 / dirty_background_ratio 5；回写 300cs / 过期 2000cs；vfs_cache_pressure 120 | swappiness 20；dirty_ratio 10 / dirty_background_ratio 3；回写 200cs / 过期 1000cs；vfs_cache_pressure 150 |
+| 线程亲和性（cpuset） | — | — | top-app → 大核 `6-7`；ui / foreground → 小核 `0-3`；background / system-background / restricted → 小核 `4-5` | — |
+| 自动回退 | — | — | — | 600 秒后回 normal |
+
+**线程亲和性（cpuset，仅 gaming）配置**（`profiles/gaming.conf`）：
+
+```
+CPUSET_ENABLED=1
+CPUSET_TOP_APP="big"            # 游戏主线程 / 渲染线程等重负载 → 大核 6-7
+CPUSET_UI="little:0-3"          # SystemUI（有 ui 分组时）→ 小核 0-3
+CPUSET_FOREGROUND="little:0-3"  # 其它前台进程 → 小核前 4 个
+CPUSET_BACKGROUND="little:4-5"  # 后台进程 → 小核后 2 个
+CPUSET_SYSTEM_BACKGROUND="little:4-5"
+CPUSET_RESTRICTED="little:4-5"
+```
+
+- 值是 CPU 选择表达式，可用逗号组合：`big`（全部大核）、`little`（全部小核）、`little:0-3`（小核里第 0~3 个，0 基下标）、`big:0`、`all`、显式编号 `0-3,6-7`、组合 `big,little:0-3`；留空的组恢复基线；
+- 大小核的 CPU 编号从 cpufreq 的 `related_cpus` 读出，不写死；cpuset 挂载点优先 `/dev/cpuset`，回退 `/sys/fs/cgroup/cpuset`；
+- 首次启用前把各组 `cpus` 原值存入 `state/cpuset_baseline`，切离 gaming / `sched restore` 时恢复；`restore` 会连同基线文件一起清掉；
+- 写入后的节点会进 `state/guard.spec`，开守护时每 3 秒核对，被系统改回就重写；
+- **注意**：小核 0-3 与 4-5 同属一个 cpufreq 策略（共享频率），所以「2 个小核给后台」只是隔离时间片、避免后台抢前台的核，不会降低小核集群频率（gaming 下小核本来就是 1500–1800 MHz 保底）；另外 `top-app` 全部线程（含 GC、音频、网络等）只给 2 个大核，若游戏线程多可能互相争抢，可把 `CPUSET_TOP_APP` 改成 `"big,little:0-3"` 多给 4 个小核再实测对比。
+
+**GPU 显式 MHz 目标匹配规则**（`normal.conf` 的 `GPU_MIN_MHZ=400` / `GPU_MAX_MHZ=700`）：
+
+- 下限 `GPU_MIN_MHZ`：取 **不低于目标的最低可用档**（`up`）；高于全部频点时退回最高档；
+- 上限 `GPU_MAX_MHZ`：取 **不超过目标的最高可用档**（`down`），保证不高于目标；目标低于全部频点时取最低档。
+  4 Gen 1 的频点表是 `305 / 400 / 410 / 500 / 590 / 700`，所以 normal 的 400 与 700 都精确命中；
+  如果以后把上限改成没有精确档的目标（例如 650），就会落到 590。
+
+以上都在 `profiles/*.conf` 里，一行一个参数，可以直接改；`sh sched json` 会被控制页面用来原样显示这四套参数（只读）。
+
+## 刷新率与触控采样率
+
+### 刷新率（`sched refresh`）
+
+写入走两个通道，能生效几个算几个：
+
+1. **系统设置**：`settings put system peak_refresh_rate <fps>` / `min_refresh_rate <fps>`
+   —— AOSP 原生字段（Pixel / 类原生有效，部分厂商 ROM 会忽略）；
+2. **SurfaceFlinger backdoor**：先 `dumpsys SurfaceFlinger` 解析出显示模式列表，再
+   `service call SurfaceFlinger 1035 i32 <configId>` 强制切到对应模式（需 root；`-1` 解除强制）。
+
+- `max`：在解析到的模式里选 fps 最高的那个；
+- `60` / `90` / `120` …：选最接近的模式（同距离优先不高于目标）；
+- `auto`：恢复基线里的 settings 值并 `1035 i32 -1` 解除强制（即恢复系统默认）；
+- `off`：关闭刷新率调整这一层，效果同上（恢复系统默认），并记住关闭状态；之后切模式也不会再写刷新率；
+- `on`：重新打开刷新率调整（清除 `off` 覆盖，跟随当前模式的 `REFRESH`）；
+- `reset`：删掉覆盖，回到当前模式配置里的 `REFRESH`（profile 默认是 `max`）。
+
+覆盖值存在 `state/refresh_override`，切模式不会丢；`sched refresh` 不带参数可查看。
+各模式自己的默认刷新率在 `profiles/*.conf` 的 `REFRESH=` 里（想让普通模式锁 60，就把 `normal.conf` 改成 `REFRESH=60`）。
+显示模式列表第一次用 `dumpsys SurfaceFlinger` 解析后会缓存到 `state/display_modes`，`sched json` 与日常切换不再重复调用 `dumpsys`。
+
+**开关**：`sched refresh off` 关闭整层（恢复系统默认，写 `state/refresh_override=off`），`sched refresh on` 重新启用；
+也可以在 `conf/sched.conf` 写 `REFRESH_ENABLED=0` 永久关闭（此时 CLI 的 `on` 不会生效，必须把这个值改回 1）。
+
+### 触控采样率（`sched touch`）
+
+各机型触控驱动节点差异很大，所以不做「猜路径」，而是用平台文件里的候选表 `TOUCH_NODES`，
+每行 `节点路径|激进值|默认值`，节点不存在自动跳过。`sched detect` 会打印每个候选是「命中」还是「无」，`json` 里给出命中数统计。
+
+**开关**：`sched touch off` 关闭整层，把命中节点的基线值写回去（摘要显示「已关闭（恢复基线，命中 N 个节点）」）；
+`sched touch on` 重新启用并按当前模式写入；也可在 `conf/sched.conf` 写 `TOUCH_ENABLED=0` 永久关闭（改回 1 后 `on` 才有效）。
+
+SM4375 候选（`platforms/sm4375.sh`）：
+
+```
+/sys/class/touch/touch_dev/game_mode|1|0
+/sys/class/touch/touch_dev/touch_game_mode|1|0
+/sys/class/touch/touch_dev/game_switch|1|0
+/sys/class/touchscreen/*/game_mode|1|0
+/sys/module/touchpanel/parameters/game_mode|1|0
+/sys/devices/virtual/touch/touch_dev/game_mode|1|0
+```
+
+自己机型是别的节点（例如某个 `sample_rate`），在 `/data/adb/perf-sched/conf/platform.local.sh` 里追加：
+
+```sh
+TOUCH_NODES="
+$TOUCH_NODES
+/sys/devices/platform/soc/xxxx.i2c/i2c-4/4-0038/game_mode|1|0
+"
+```
+
+## 内存调度（轻量）
+
+针对 **8GB 内存（测试机为 SK Hynix 海力士颗粒）** 做的保守微调，只有 6 个 `/proc/sys/vm` 参数，全部在 `profiles/*.conf` 里：
+
+| 参数 | 作用 | powersave | gaming | benchmark |
+|---|---|---|---|
+| `VM_SWAPPINESS` | zram 换页倾向（系统默认 100）；调低 = 少换页、少解压卡顿 | 默认 | 60 | 20 |
+| `VM_DIRTY_RATIO` | 脏页占总内存上限（默认 20） | 默认 | 15 | 10 |
+| `VM_DIRTY_BACKGROUND_RATIO` | 超过该比例就开始后台回写（默认 10） | 默认 | 5 | 3 |
+| `VM_DIRTY_WRITEBACK_CENTISECS` | 后台回写周期，1/100 秒（默认 500） | 默认 | 300 | 200 |
+| `VM_DIRTY_EXPIRE_CENTISECS` | 脏页过期时间，1/100 秒（默认 3000） | 默认 | 2000 | 1000 |
+| `VM_VFS_CACHE_PRESSURE` | 目录/索引缓存回收倾向（默认 100） | 默认 | 120 | 150 |
+
+- **normal / powersave 全部留空 = 恢复首次运行前的基线值（系统默认）**；从 gaming / benchmark 切到 normal / powersave 时会把改过的 vm 参数写回去，
+  不是「放着不管」。只有 profile 里显式写了的参数才进入守护规格，normal / powersave 下 vm 不受守护，交还给系统。
+- 刻意不做的事：**不改 zram 容量 / 不重置 swap / 不 drop_caches / 不杀后台**。这些要么丢缓存、要么直接造成卡顿，
+  对 8GB 且性能本来够用的机器收益为负。
+- **颗粒品牌不影响参数**：海力士 / 三星 / 美光只是展示用。识别顺序：先读 `/sys/block/sda/device/vendor` 与 `/sys/block/sda/device/model`（都读，合并匹配），归一成
+  「SK Hynix（海力士）」这类文本；节点不存在或未识别时回退 `ro.boot.ddr_manufacturer` 等 boot 属性；仍读不到就显示未检测到，可在 `conf/platform.local.sh` 里写 `MEM_VENDOR="SK Hynix（海力士）"` 覆盖。
+- 查看现状：`sched mem`（容量档位、可用内存、zram、颗粒、当前 6 个 vm 值、当前模式生效的内存参数）。
+- 想更保守：把 `profiles/gaming.conf` 的 `VM_*` 整段删掉或留空，就回到纯 CPU/GPU/显示层调度；
+  想自己调，按上面的范围直接改值（swappiness 0–200、两个 ratio 0–100、两个 centisecs 0–60000、cache_pressure 0–1000，越界会被跳过并记日志）。
+
+## 应用独立模式管理（按 App 自动切模式）
+
+给某个包绑定一个模式，进入它时自动切过去，离开时自动回到进入前的模式。规则存在 `$SCHED_HOME/conf/apps.conf`，一行一条：
+
+```
+# 包名|模式（normal | powersave | gaming | benchmark），# 开头为注释
+com.example.game|gaming
+com.antutu.ABenchMark|benchmark
+```
+
+**自动扫描用户应用 + 自动取应用名**：不用手敲包名。`sched app scan`（或 WebUI 应用页进入时自动扫描 / 点「重新扫描」）会调用 `pm list packages -3` 列出用户安装的三方应用，写到 `state/app_installed`，结果默认缓存 `APP_SCAN_TTL`（300 秒）；扫描时通过 `bin/app-labels.jar`（`app_process` 调 `PackageManager.getApplicationLabel`）一次性批量取应用名，缓存到 `state/app_labels`。页面按「应用名 + 包名」列出全部用户应用：
+
+- **每个应用都有模式，没有「不接管」**：扫描到的用户应用如果还没有规则，会自动补一条 `包名|normal`（默认普通模式）；
+- 每行一个下拉，有 `普通 / 省电 / 游戏 / 跑分` 四项，选完立即写入 `conf/apps.conf`，守护进程下一轮即接管；
+- 搜索框同时匹配应用名与包名；应用名取不到（例如 app_process 不可用）时回退显示包名，不影响模式切换；
+- 列表还包含规则里存在但扫描不到的包（系统应用、卸载残留），可继续管理；下方保留手动输入包名添加（适用于系统应用或想提前绑定的包）。应用图标只用首字母色块，不读图标资源、不联网。
+
+用命令管理：
+
+```sh
+sched app scan [--force]                # 扫描用户层已安装应用（写 state/app_installed + 应用名缓存，TTL 内复用缓存）
+sched app set com.example.game gaming   # 新增/覆盖一条规则（normal|powersave|gaming|benchmark）
+sched app del com.example.game          # 已扫描用户应用：重置为普通模式；其他包：删除规则
+sched app clear                         # 全部重置为普通模式（已扫描用户应用重新补齐 pkg|normal）
+sched app on / off                      # 打开/关闭应用独立模式管理（写入 state/app_auto，重启保留）
+sched app list                          # 查看开关、已扫描应用数、规则、当前前台包名、是否正在被规则接管
+sched app fg                            # 立即识别一次前台应用并更新 state/app_fg
+```
+
+行为约定：
+
+- 守护进程按 `APP_POLL_INTERVAL`（默认 **4 秒**）通过 `dumpsys activity activities`（失败时退回 `dumpsys window`）取前台包名；
+  命中规则就调用完整的模式切换流程（CPU / GPU / 刷新率 / 触控 / 内存全部按新模式走），并记住「进入前的模式」；
+- 离开到未命中规则的 App（例如桌面）时，自动切回进入前的模式；在两个都命中规则的 App 之间直接切换时，保留最初那个返回模式；
+- **App 内手动切过模式**（`sched mode ...`）或跑分超时后，会尊重手动结果，并暂停自动接管直到离开该 App，不会下一轮又抢回去；
+- `sched app off` 关闭开关时，若当前正被规则接管，会先恢复到进入前的模式再关闭；`sched app on` 打开后，若当前前台就有规则，会立即接管；
+- 全局开关也可写 `conf/sched.conf` 的 `APP_MODE_ENABLED=0`（`state/app_auto` 存在时以它为准）；
+- 规则只是把「四模式之一」绑定到 App，不支持每个 App 单独写频率参数；需要不同参数就调四个 profile 本身；
+- 前台识别依赖 `dumpsys` 输出格式，识别不到时 `sched app list` 的「当前前台」会显示未检测到，此时不会自动切换，也不影响其他功能。
+
+## 内置 WebUI 控制面板
+
+控制页面已经直接写进模块：`magisk/webroot/index.html`，用户态零依赖（单个 HTML，无 CDN、无网络请求），随 zip 一起装到
+`/data/adb/modules/perf-sched/webroot/`。**不需要单独装 App。**
+
+> 界面参考图：`screenshots/webui-{perf,display,apps,status}.png` 是在红米 Note 12 5G 视口（393×873 dp，1080×2400 渲染）下截的四个页签，可直接发给做界面的外援对照（这四张截图不进模块 zip）。
+
+| 调度 | 显示 |
+|---|---|
+| ![调度页](screenshots/webui-perf.png) | ![显示页](screenshots/webui-display.png) |
+
+| 应用 | 状态 |
+|---|---|
+| ![应用页](screenshots/webui-apps.png) | ![状态页](screenshots/webui-status.png) |
+
+### 怎么打开
+
+| 环境 | 打开方式 |
+|---|---|
+| KernelSU / APatch（及各种衍生面具） | 模块列表 → `Fnn`（模块 id 仍为 `perf-sched`）→ 点「打开 / 操作」，直接进入 WebUI（管理器把 `window.ksu` 注入页面） |
+| Magisk 原生 | Magisk 自身不带 WebView。装一个 WebUI 宿主（如 **KsuWebUI**、**MMRL**），在宿主里选中本模块打开同一个 `webroot/index.html`——它们注入同样签名的 `ksu` 全局对象，页面代码完全不用改 |
+| 普通浏览器直接打开 HTML | 会停在「未检测到 Root WebUI 接口」提示页（不是白屏崩溃），说明需要从上面的宿主进入 |
+
+### 页面能做什么
+
+- **调度**：四模式分段切换（普通 / 省电 / 游戏 / 跑分，跑分页签内带剩余秒数倒计时）；小核 / 大核 / GPU 当前频率区间进度条（按模式配置与设备实际频点绘制）；游戏模式下说明文字附带线程亲和性分配（前台重负载 → 大核、前台 → 小核 0-3、后台 → 小核 4-5）；内存微调 6 个 vm 值；内置调度说明卡片；应用管理入口；
+- **显示**：刷新率总开关 + 档位胶囊（`max` / `auto` / 设备实际检测到的每个 fps 档），触控采样率总开关 + `max` / `normal`；关闭时胶囊自动置灰；
+- **应用**：应用独立模式总开关、当前前台（显示应用名 + 包名）与接管状态（可手动刷新）；用户应用卡片（进入时自动扫描 / 「重新扫描」、按应用名或包名搜索）列出所有用户层应用，每行显示应用名、包名与模式，下拉为 `普通 / 省电 / 游戏 / 跑分`，默认普通，选中即保存规则；下方可手动输入包名添加（包名 + 模式，回车也可提交）、「全部重置为普通」（二次确认）；
+- **状态**：设备/模式/守护摘要（含「调度引擎: 内置」与「线程亲和性」当前 cpuset 值）、本次操作记录（成功 ✓ / 失败 ✗ 及 stderr）、运行日志尾部、恢复基线（二次确认）。
+
+### 实现方式与安全
+
+- 页面只通过 KernelSU WebUI 规范与设备通信：`window.ksu.exec(command, '{}', cb)` → 回调 `window[cb](errno, stdout, stderr)`；启动时用一小段 sh 在 `/data/adb/modules/perf-sched`（含 `modules_update` 备选）定位 `sched`，并调用一次 `sched app fg` 识别当前前台；
+- 读取：一次 `sh <sched> json` 返回单对象 JSON（`lib/web.sh` 收集只读状态，`lib/web.awk` 单进程完成频点计算与 JSON 输出），聚合平台、模式、刷新率/触控命中、内存 6 项、CPU/GPU 实时与四套 profile 计算值（含各 profile 的 cpuset 配置）、当前 cpuset 分组值、应用规则 `apps`、已扫描用户应用 `installed`、应用名映射 `labels` / `installed_at`、日志尾部——**只读**，不写 sysfs、不改状态文件、不写日志（测试里有断言）；扫描缓存由 `app scan` 单独写入；
+- 写入：所有按钮都只是调用现有 CLI（如 `mode gaming`、`refresh 60`、`touch off`、`app set <包> <模式>`、`app fg`、`restore`），参数在 JS 里单引号转义，包名在 JS 与脚本两侧都做合法字符校验，杜绝命令注入；破坏性操作（清空规则、恢复基线）需二次点击确认；
+- 状态同步：操作后重新拉取 `sched json`；后台每 10 秒静默轮询（不置忙、不打断点击，序号机制丢弃过期响应），切回前台时立即刷新；进入应用页时若扫描缓存缺失或过期（>300 秒）自动调一次 `app scan`；跑分倒计时只在页面内本地递减，到期自动刷新一次；
+- **性能优化**：
+  - 数据侧：`sched json` 不再用 shell 循环拼 JSON，频点换算全部在 `lib/web.awk` 内完成；外部进程从约 471 次降到约 28 次，单次约 0.03s（原约 0.47s）；显示模式与前台上一次结果分别缓存到 `state/display_modes`、`state/app_fg`，`json` 不再触发 `dumpsys`；
+  - 页面侧：去掉模糊/大面积渐变/发光/入场动画；轮询只渲染当前页签，切页签才渲染对应页；文本与 HTML 写入做 diff 缓存，值没变不碰 DOM；后台轮询不触碰忙碌态与按钮；
+- 屏幕适配：按红米 Note 12 5G 的 6.67 英寸 2400×1080 竖屏（约 393×873 dp）全屏设计；顶部设备名优先显示 `ro.product.marketname`（如「Redmi Note 12 5G」），读不到退回平台名；真机全屏（`window.ksu` 存在）时隐藏演示用假状态栏，底栏用 `env(safe-area-inset-bottom)` 留出手势条安全区；
+- 已知边界：WebUI 依赖宿主注入 `window.ksu`，若某些管理器版本签名不同，页面会提示未检测到接口而不是报错；真机 WebView 的 `ksu.exec` 回调行为与本项目端到端模拟环境可能有差异，遇到把现象发回即可适配。
+
+## 自定义配置
+
+- `$SCHED_HOME/conf/sched.conf`：`GUARD_ENABLED=1`、`GUARD_LOCK_FREQ=0`、`BENCHMARK_TIMEOUT=600`、`REFRESH_ENABLED=1`、`TOUCH_ENABLED=1`、`APP_MODE_ENABLED=1`、`APP_POLL_INTERVAL=4`、`APP_SCAN_TTL=300`（后两项守卫说明：守护进程每 3 秒把被系统改回的 governor / schedutil 参数重写回去；`GUARD_LOCK_FREQ=1` 时连 min/max 频率也守护，对抗系统限频，但有过热风险；三个 `*_ENABLED` 分别是刷新率 / 触控 / 应用独立模式的总开关，0 = 关闭；`APP_SCAN_TTL` 是已安装应用列表缓存秒数）
+- `$SCHED_HOME/conf/platform.local.sh`：在平台文件之后加载，可覆盖 `TOUCH_NODES`、`MEM_VENDOR` 等任意变量
+- `$SCHED_HOME/conf/apps.conf`：应用独立模式规则，`包名|normal|powersave|gaming|benchmark`；扫描到的用户应用默认 `normal`，也推荐用 `sched app set/del` 维护
+- `$SCHED_HOME/state/app_labels`：应用名缓存，每行 `包名<TAB>应用名`；由 `app scan` / `init` / 守护启动时用 `bin/app-labels.jar` 补齐，`json` 只读
+- `profiles/*.conf` 字段：
+
+| 字段 | 含义 |
+|---|---|
+| `LITTLE_GOVERNOR` / `BIG_GOVERNOR` | 目标 governor，不在 available 里会自动降级（schedutil → 第一个可用） |
+| `LITTLE_MIN_PCT` / `_MAX_PCT`，`BIG_MIN_PCT` / `_MAX_PCT` | 频点百分比 |
+| `SCHEDUTIL_UP_LIMIT_US` / `DOWN_LIMIT_US` / `HISPEED_PCT` / `BOOST` | 留空 = 不改 |
+| `GPU_GOVERNOR` / `GPU_MIN_PCT` / `GPU_MAX_PCT` | GPU 调速器与频点百分比 |
+| `GPU_MIN_MHZ` / `GPU_MAX_MHZ` | 显式 MHz 目标（优先于百分比）；min 取 ≥ 目标的最低档（无则最高档），max 取 ≤ 目标的最高档（目标低于全部频点时取最低档，无精确档时落到不超过目标的最高档） |
+| `ADRENOBOOST`（0–3） | 高通 GPU boost 档位 |
+| `GPU_FORCE_ON`（0/1） | 1 = 写 `force_clk_on / force_bus_on / force_rail_on = 1` |
+| `REFRESH` | `max` / `auto` / 数字 |
+| `TOUCH` | `normal` / `max` / `keep` |
+| `VM_SWAPPINESS` | 留空 = 恢复基线（系统默认）；数字 = 目标 swappiness（0–200） |
+| `VM_DIRTY_RATIO` / `VM_DIRTY_BACKGROUND_RATIO` | 脏页上限 / 后台回写阈值百分比（0–100） |
+| `VM_DIRTY_WRITEBACK_CENTISECS` / `VM_DIRTY_EXPIRE_CENTISECS` | 回写周期 / 脏页过期，1/100 秒（0–60000） |
+| `VM_VFS_CACHE_PRESSURE` | 缓存回收倾向（0–1000） |
+| `BENCHMARK_TIMEOUT` | 秒；仅 benchmark 生效，0 = 不回退 |
+
+### 加一个新平台
+
+1. 复制 `platforms/generic.sh` 为 `platforms/<id>.sh`（如 `sm8550.sh`）；
+2. 填 `PLATFORM_ID` / `PLATFORM_NAME` / `PLATFORM_MATCH`（匹配 `ro.soc.model` 等，正则）以及 `TOUCH_NODES`；
+3. 其余不用动：大小核按 `cpuinfo_max_freq` 自动识别，频点按百分比映射，profile 参数与平台无关。
+
+## 守护进程（daemon）
+
+`daemon.sh` 主循环每 2 秒检查一次，做四件事：
+
+1. **外部切模式**：`state/mode_target` 和 `state/mode_applied` 不一致就 apply（外部脚本只要
+   `echo gaming > /data/adb/perf-sched/state/mode_target` 就能切模式，无需调用 `sched`）；
+2. **跑分超时**：benchmark 的 `state/benchmark_deadline` 到期自动回 normal（没有守护进程时，CLI 会起一个定时器兜底）；
+3. **应用独立模式**：按 `conf/apps.conf` 每 `APP_POLL_INTERVAL` 秒（默认 4 秒）识别一次前台包名，进入规则 App 自动切模式、离开恢复（`sched app on|off` 或 `APP_MODE_ENABLED=0` 可关）；
+4. **关键节点守护**：`GUARD_ENABLED=1` 时，把 `state/guard.spec` 里记录的 governor / schedutil / GPU / vm / cpuset 参数每 3 秒核对一遍，不对就重写。
+
+状态文件都在 `$SCHED_HOME/state/`：`mode_target`、`mode_applied`、`refresh_override`、`touch_override`、
+`guard.spec`、`benchmark_deadline`、`summary.txt`、`daemon.pid`、`baseline.txt`（基线）、`cpuset_baseline`（cpuset 原值）、`display_modes`（显示模式缓存），
+应用接管相关有 `app_auto`、`app_active`、`app_return_mode`、`app_fg`、`app_skip`，以及应用扫描缓存 `app_installed`、`app_installed_ts` 和应用名缓存 `app_labels`；
+日志在 `$SCHED_HOME/log/sched.log`。
+
+## 排障
+
+- 先跑 `sched detect`：确认平台识别成 `sm4375`、磁盘上能看到的显示模式列表、触控节点命中情况、GPU 频点表、内存情况；
+- 刷新率不生效：看 `detect` 里有没有显示模式列表（有些 ROM 的 `dumpsys SurfaceFlinger` 输出格式不同/被裁剪），
+  以及 `settings` 是否被厂商忽略；可以试 `sched refresh 60` 看 SurfaceFlinger 那条有没有生效；缓存了旧列表时删掉 `state/display_modes` 再 `sched detect`；
+- 切了模式 CPU / GPU 没变：现在没有外部管理器委托逻辑，CPU / GPU 一定由本模块直接写；先看 `sched detect` 里节点是否存在、是否可写，再看 `log/sched.log` 里的 `SKIP/WARN`；
+- GPU 上限不是配置里的原值：按规则取档——min 取不低于目标的最低档、max 取不超过目标的最高档（4 Gen 1 频点表为 `305 / 400 / 410 / 500 / 590 / 700`），normal 的 400–700 与 gaming 的 700 锁频都精确命中；
+- 触控没命中：`sched detect` 会标 `[无]`，按上面的 `platform.local.sh` 例子补自己机型的节点；
+- 内存参数没生效或想核对：`sched mem` 看 6 个 vm 当前值；`sched detect` 里也有 `vm:` 一行和内存概况；读不到 `MemTotal` 说明 `/proc/meminfo` 不可读，但 vm 写入与恢复不受影响；
+- 想全部退回原样：`sched restore`（会还原 CPU/GPU 频率、刷新率设置与 SF 强制、触控节点、内存 vm 参数、线程亲和性（cpuset）、应用接管状态）；
+- 刷新率 / 触控不想让它动：`sched refresh off`、`sched touch off`（恢复默认并停用该层），或 `conf/sched.conf` 里 `REFRESH_ENABLED=0` / `TOUCH_ENABLED=0`；
+- 应用自动切模式没触发：先 `sched app list` 看「当前前台」是否能识别到包名、规则是否写成 `包名|模式`、开关是否为开启；前台识别失败多为 ROM 的 `dumpsys activity` 输出格式不同，把 `dumpsys activity activities` 前几行发我适配解析规则；WebUI 里可点应用页的「刷新」（即 `sched app fg`）立即重查一次；
+- 跑分模式：默认 600 秒回退；`--no-timeout` 可以关掉这次的回退；
+- 游戏模式线程亲和性没生效 / 想确认落点：`sched detect` 看 `cpuset:` 段（根路径与各组当前 `cpus` 与基线），或看模式摘要里的「线程亲和性」行；`/dev/cpuset` 不存在或节点不可写会记一条 WARN 并跳过，调频不受影响；如果游戏反而更卡，把 `gaming.conf` 的 `CPUSET_TOP_APP` 改成 `"big,little:0-3"` 或 `CPUSET_ENABLED=0` 后重新 `sched mode gaming`；
+- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.0.0）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
+
+## 测试
+
+```sh
+sh tests/run-tests.sh
+```
+
+在临时目录里搭一棵假 sysfs（2 个 CPU 集群 + kgsl GPU + 触控节点 + 8GB meminfo / 3GB zram / 6 个 vm 节点）并 mock 掉 `getprop` / `settings` / `service` / `dumpsys` / `pm`，
+直接跑真实脚本，覆盖：四个模式的频点/governor/GPU/schedutil/触控/内存 vm 结果（含省电模式 60Hz 与 vm 恢复）、GPU 频点匹配（650→590 示例、精确档、越界、up/down 规则）、刷新率覆盖（60 / auto / reset / 非法值）、
+刷新率与触控的 `off` / `on` 开关及配置层 `REFRESH_ENABLED=0` / `TOUCH_ENABLED=0`、
+`mem` 与 `detect` 的内存展示、`restore` 基线（含 vm 参数与 cpuset）、内置调度（不修改 fas-rs / Uperf 文件、摘要不含 delegate）、
+线程亲和性（cpuset 表达式解析、gaming 六个组写入值、normal/powersave/benchmark 不启用、切离 gaming 恢复基线、restore 恢复并删除基线、guard.spec 含 cpuset、无 cpuset 目录时降级）、
+守护进程的外部切模式、跑分超时回退（含切回 normal 后 vm 还原）、
+应用独立模式（规则校验/列表、`app scan` 扫描用户应用 / 缓存复用 / `--force` 重扫、扫描后默认补齐普通规则、应用名缓存与无重复抓取、`app del` 对用户应用重置普通、`app clear` 重置为普通、进入映射 App 自动切模式、离开恢复、应用内手动切模式后暂停接管、`app off/on` 开关、`app fg`）、
+`sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）。当前 **326 项断言**全部通过（Linux 的 `dash`）。
+
+页面另做过端到端交互验证：本地起 `http.server` 注入模拟 `window.ksu`（把 `exec` 转给 `sh -c` 执行真实 `sched`），
+用 Playwright 依次点过四个页签的交互（四按钮模式切换、点击游戏发出 `mode gaming` 且描述出现「线程亲和性：前台重负载 大核、前台 小核 0-3、后台 小核 4-5」、状态页显示当前线程亲和性行、点省电发出 `mode powersave`、应用页自动扫描用户应用并显示中文应用名、行内与添加下拉均含普通/省电/游戏/跑分、改模式、全部重置为普通二次确认、刷新率/触控开关与档位、恢复基线二次确认、轮询刷新），无控制台报错。
+这部分不进仓库，仅作开发验证。
+
+## 已知限制
+
+- 逻辑只在模拟环境验证过，真机行为取决于内核节点与厂商 ROM；首次使用建议先 `mode normal` → `detect` → 观察状态，再试 powersave / gaming / benchmark；
+- 刷新率与触控采样率在部分机型上可能被系统服务接管或节点不同，属正常，能写多少算多少；
+- 内存调度只动用户态可见的 `/proc/sys/vm` 六个参数，不涉及 zram 容量、LMKD、PSI / memory cgroup；实际手感差异取决于内核与 ROM，8GB 机上属于小幅优化而非「清内存」；`sched mem` 的颗粒识别优先读 `/sys/block/sda/device/{vendor,model}`，读不到时回退 `ro.boot.ddr_*` 属性，识别不到不影响任何功能；
+- 线程亲和性只在 gaming 模式生效，仅调整 `/dev/cpuset` 下 `top-app` / `ui` / `foreground` / `background` / `system-background` / `restricted` 六个分组的 `cpus`（不逐一绑线程，也不改 CPU 亲和性位图）；Android 系统或厂商 perf 服务可能重写 cpuset，开守护时可被纠正；`top-app` 仅用 2 个大核时线程争抢的风险见上文提示，可改配置或关闭 `CPUSET_ENABLED`；小核 4 个前台 + 2 个后台共享同一个调频簇，主要作用是隔离核与时间片，不降低小核频率；
+- 应用独立模式依赖 `dumpsys activity activities` / `dumpsys window` 解析前台包名，部分 ROM 的格式差异可能导致识别不到；它只按四个预设模式整体切换，不提供单应用独立频率表；App 切换在守护进程 4 秒轮询内生效，不是即时钩子；自动扫描只列用户安装的三方应用（`pm list packages -3`），系统预装应用需要手动输入包名绑定，部分 ROM 可能仍把少量预装/卸载残留列在 `-3` 里；应用名通过 `app_process` 调 `PackageManager` 批量读取，个别 ROM 若限制 app_process 会回退显示包名（功能与模式切换不受影响）；
+- WebUI 需要宿主注入 KernelSU 的 `ksu` 全局对象（KernelSU / APatch 原生支持，原生 Magisk 需要 KsuWebUI / MMRL 这类宿主）；页面交互只在模拟环境里验证过，未在真机 WebView 里点过；
+- 修改调度/频率会增加耗电与发热，跑分模式已做超时回退，请勿长时间开启；本模块为纯内置调度，**不要同时启用 fas-rs / Uperf / Scene 的 CPU 调度**，否则会互相覆盖；
+- 需要 root（Magisk 或 `su`）。刷机有风险，请自行评估。
+
+## 开源协议与声明
+
+- **许可证**：MIT，见 [LICENSE](LICENSE)，Copyright (c) 2026 hao553。
+- **支持范围**：**当前仅适配高通骁龙 4 Gen 1（SM4375 / 4g1）**；其他骁龙 4 系 / 6 系机型尚未适配，联发科、Mali、麒麟等其他平台不支持，均不保证可用，请勿在其他机型上刷入。
+- **AI 辅助声明**：本项目部分代码与文档由 AI 工具辅助生成，需求、参数、测试与真机验证由作者完成与审阅。
+- **免责声明**：本项目会修改 CPU/GPU 频率、刷新率、触控、内存 vm 与线程亲和性等系统参数，需要 root 权限。刷机与使用风险由使用者自行承担；使用前请备份，并确认了解如何通过 `sched restore` 或卸载模块恢复基线。请勿将本模块与其他性能调度模块（fas-rs / Uperf / Scene 的 CPU 调度等）同时启用。
