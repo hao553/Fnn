@@ -1,6 +1,6 @@
 id=perf-sched
 name=Fnn 调度模块 (SM4375)
-version=v1.0.0
-versionCode=14
+version=v1.0.1
+versionCode=15
 author=hao553
-description=Fnn（芙宁娜）· 性能调度，当前仅适配骁龙 4 Gen 1（SM4375）：normal/gaming/benchmark/powersave 四模式 + 刷新率/触控开关 + 轻量内存 vm 调度 + 应用独立模式（自动扫描用户应用 + 应用名 + 点选模式）+ 游戏模式线程亲和性，纯内置调度（不依赖 fas-rs / Uperf / Scene），内置 WebUI 控制面板
+description=Fnn · 性能调度，当前仅适配骁龙 4 Gen 1（SM4375）：normal/gaming/benchmark/powersave 四模式 + 刷新率/触控开关 + 轻量内存 vm 调度 + 应用独立模式（自动扫描用户应用 + 应用名 + 点选模式）+ 游戏模式线程亲和性，纯内置调度（不依赖 fas-rs / Uperf / Scene），内置 WebUI 控制面板

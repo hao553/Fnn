@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **模块 id 仍为 `perf-sched`**（数据目录 `/data/adb/perf-sched`、模块目录 `/data/adb/modules/perf-sched`），旧版 `perf-sched` 可直接覆盖升级，无需卸载；`Fnn` 是 1.0 起的正式名称（取自芙宁娜名字首字母）。
+> **模块 id 仍为 `perf-sched`**（数据目录 `/data/adb/perf-sched`、模块目录 `/data/adb/modules/perf-sched`），旧版 `perf-sched` 可直接覆盖升级，无需卸载；`Fnn` 是 1.0 起的正式名称。
 
 一个用纯 `sh` 写的调度模块：**四个模式**（普通 / 省电 / 游戏 / 跑分）+ **屏幕刷新率与触控采样率调整**（各带独立开关）+ **轻量内存 vm 调度** + **应用独立模式管理** + **游戏模式线程亲和性（cpuset）** + **模块内置 WebUI 控制面板**。
 CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写入设备节点，不检测、不委托、也不修改 fas-rs / Uperf / Scene 等外部管理器。
@@ -10,7 +10,7 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 
 项目长期面向**骁龙 4 系 / 6 系（Adreno GPU + kgsl 驱动）**，首个适配的是**骁龙 4 Gen 1（SM4375）**；平台描述独立成文件，后续加新 SoC 只需要复制一个文件。
 
-> 当前版本 **v1.0.0**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **326 项断言**（`tests/run-tests.sh`）+ 页面端到端交互验证（含四模式按钮、游戏描述与状态页线程亲和性展示），
+> 当前版本 **v1.0.1**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **326 项断言**（`tests/run-tests.sh`）+ 页面端到端交互验证（含四模式按钮、游戏描述与状态页线程亲和性展示），
 > 还没有在真机上验证过——第一次上真机请先看「排障」一节。
 
 **适配 / 测试机型：红米 Note 12 5G（Redmi Note 12 5G）**
@@ -29,9 +29,14 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 - **类 fas-rs 的动态调度**（按负载 / 帧率自动调频，作为「自动模式」挂到现有守护进程）仍在构思，未动工。
 - 继续补充骁龙 4 系 / 6 系其他 SoC 的平台文件；GPU 频点、cpuset 核数与内存容量会先做自适应，减少逐机型写死。
 
+## v1.0.1 更新摘要
+
+- **清理文档与描述**：`module.prop` 的 description、README 中的命名说明不再提及角色名或作品名，只保留正式名称 `Fnn`；功能、参数、测试与 v1.0.0 完全相同；
+- 回归测试 **326 项断言**通过。
+
 ## v1.0.0 更新摘要
 
-- **正式版 1.0：更名为 `Fnn`**（芙宁娜名字首字母）：模块显示名、zip 名、WebUI 标题与品牌、CLI 版本输出、文档统一为 Fnn；模块 `id` 与数据目录仍保留 `perf-sched`，旧版可直接覆盖升级，无需卸载；
+- **正式版 1.0：更名为 `Fnn`**：模块显示名、zip 名、WebUI 标题与品牌、CLI 版本输出、文档统一为 Fnn；模块 `id` 与数据目录仍保留 `perf-sched`，旧版可直接覆盖升级，无需卸载；
 - **开源准备**：新增 `LICENSE`（MIT）、`.gitignore`、GitHub Actions 测试工作流（`.github/workflows/tests.yml`）；README 增加开源协议、AI 辅助声明与免责声明；zip 内一并附带 `LICENSE`；
 - 功能与参数与 v0.4.7 相同：四模式（普通 / 省电 / 游戏 / 跑分）+ 刷新率/触控 + 内存 vm 微调 + 应用独立管理 + 游戏模式 cpuset；回归测试 **326 项断言**全部通过。
 
@@ -141,7 +146,7 @@ Fnn/
 ### 方式 A：Magisk 刷入（推荐）
 
 1. 手机已 Root 并装好 Magisk / KernelSU / APatch；
-2. 把 `dist/Fnn-v1.0.0.zip` 刷入，重启；
+2. 把 `dist/Fnn-v1.0.1.zip` 刷入，重启；
 3. 开机会自动 `init`（抓基线）+ 进入 `normal` 模式 + 拉起守护进程；
 4. **打开控制面板**：KernelSU / APatch 在模块页点「打开 / 操作」即可进 WebUI；原生 Magisk 没有自带 WebView，
    用 KsuWebUI 或 MMRL 选中本模块打开同一个页面（详见下文「内置 WebUI 控制面板」）；
@@ -449,7 +454,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 - 应用自动切模式没触发：先 `sched app list` 看「当前前台」是否能识别到包名、规则是否写成 `包名|模式`、开关是否为开启；前台识别失败多为 ROM 的 `dumpsys activity` 输出格式不同，把 `dumpsys activity activities` 前几行发我适配解析规则；WebUI 里可点应用页的「刷新」（即 `sched app fg`）立即重查一次；
 - 跑分模式：默认 600 秒回退；`--no-timeout` 可以关掉这次的回退；
 - 游戏模式线程亲和性没生效 / 想确认落点：`sched detect` 看 `cpuset:` 段（根路径与各组当前 `cpus` 与基线），或看模式摘要里的「线程亲和性」行；`/dev/cpuset` 不存在或节点不可写会记一条 WARN 并跳过，调频不受影响；如果游戏反而更卡，把 `gaming.conf` 的 `CPUSET_TOP_APP` 改成 `"big,little:0-3"` 或 `CPUSET_ENABLED=0` 后重新 `sched mode gaming`；
-- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.0.0）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
+- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.0.1）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
 
 ## 测试
 
