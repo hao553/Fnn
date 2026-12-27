@@ -250,7 +250,47 @@ else
 fi
 EOF
 
+cat > "$TMP/bin/pidof" <<'EOF'
+#!/bin/sh
+for _n in "$@"; do
+  [ -f "$MOCK_STATE/pids_$_n" ] && cat "$MOCK_STATE/pids_$_n"
+done
+exit 0
+EOF
+
+cat > "$TMP/bin/taskset" <<'EOF'
+#!/bin/sh
+echo "taskset $*" >> "$MOCK_LOG"
+[ "$1" = "-p" ] || exit 2
+_mask=$2
+_tid=$3
+case "$_mask" in ''|*[!0-9a-fA-F]*) echo "bad mask: $_mask" >&2; exit 1 ;; esac
+case "$_tid" in ''|*[!0-9]*) echo "bad tid: $_tid" >&2; exit 1 ;; esac
+mkdir -p "$MOCK_STATE/affinity"
+printf '%s\n' "$_mask" > "$MOCK_STATE/affinity/$_tid"
+EOF
+
 chmod +x "$TMP/bin/"*
+
+# 模拟使命召唤手游进程及其线程（UnityMain / UnityGfxDeviceW / Worker Thread / Thread-122）
+setup_game_proc() {
+  mkdir -p "$TMP/proc/4242/task/4242" "$TMP/proc/4242/task/4243" \
+           "$TMP/proc/4242/task/4244" "$TMP/proc/4242/task/4245"
+  for _t in 4242 4243 4244 4245; do
+    mkdir -p "$TMP/proc/$_t"
+  done
+  printf 'UnityMain\n'        > "$TMP/proc/4242/task/4242/comm"
+  printf 'UnityGfxDeviceW\n'  > "$TMP/proc/4242/task/4243/comm"
+  printf 'Worker Thread\n'    > "$TMP/proc/4242/task/4244/comm"
+  printf 'Thread-122\n'       > "$TMP/proc/4242/task/4245/comm"
+  mkdir -p "$MOCK_STATE"
+  printf '4242' > "$MOCK_STATE/pids_com.tencent.tmgp.cod"
+}
+
+teardown_game_proc() {
+  rm -f "$MOCK_STATE/pids_com.tencent.tmgp.cod"
+  rm -rf "$TMP/proc/4242" "$TMP/proc/4243" "$TMP/proc/4244" "$TMP/proc/4245" "$TMP/proc/4246"
+}
 
 # ================= 用例 =================
 
@@ -358,7 +398,7 @@ check_eq "gaming dirty_expire_centisecs=2000" 2000 "$(cat "$TMP/proc/sys/vm/dirt
 check_eq "gaming vfs_cache_pressure=120" 120 "$(cat "$TMP/proc/sys/vm/vfs_cache_pressure")"
 check_contains "gaming 摘要含内存调度" "VM_SWAPPINESS=60" "$OUT"
 # 线程亲和性：大核跑前台重负载，小核 4 个跑前台、2 个跑后台
-check_eq "gaming cpuset top-app=6-7（大核）" "6-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
+check_eq "gaming cpuset top-app=0-7（线程规则启用，放开 top-app）" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
 check_eq "gaming cpuset ui=0-3" "0-3" "$(cat "$SCHED_DEV_ROOT/cpuset/ui/cpus")"
 check_eq "gaming cpuset foreground=0-3（4 小核）" "0-3" "$(cat "$SCHED_DEV_ROOT/cpuset/foreground/cpus")"
 check_eq "gaming cpuset background=4-5（2 小核）" "4-5" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
@@ -366,8 +406,66 @@ check_eq "gaming cpuset system-background=4-5" "4-5" "$(cat "$SCHED_DEV_ROOT/cpu
 check_eq "gaming cpuset restricted=4-5" "4-5" "$(cat "$SCHED_DEV_ROOT/cpuset/restricted/cpus")"
 check_eq "gaming cpuset 根节点不动(0-7)" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/cpus")"
 check_eq "gaming cpuset 基线已保存" "1" "$([ -s "$SCHED_HOME/state/cpuset_baseline" ] && echo 1 || echo 0)"
-check_contains "gaming 摘要含线程亲和性" "线程亲和性: top-app=6-7" "$OUT"
+check_contains "gaming 摘要含线程亲和性" "线程亲和性: top-app=0-7" "$OUT"
 check_contains "gaming 摘要含 foreground=0-3" "foreground=0-3" "$OUT"
+check_contains "gaming 摘要含线程规则" "线程规则: 已启用（3 条规则 / 1 个应用，当前绑定 0 个线程）" "$OUT"
+
+# ---- 2b. 线程规则：按线程名绑核 ----
+setup_game_proc
+run mode gaming
+check_eq "线程规则: 退出码" 0 "$LAST_RC"
+check_eq "线程规则: UnityMain→大核(c0)" "c0" "$(cat "$MOCK_STATE/affinity/4242")"
+check_eq "线程规则: UnityGfxDeviceW→大核(c0)" "c0" "$(cat "$MOCK_STATE/affinity/4243")"
+check_eq "线程规则: Worker Thread→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4244")"
+check_eq "线程规则: Thread-122→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4245")"
+check_contains "线程规则: 状态记录 UnityMain" "4242|c0|UnityMain" "$(cat "$SCHED_HOME/state/thread_applied")"
+check_contains "线程规则: 状态记录 Worker Thread" "4244|3f|Worker Thread" "$(cat "$SCHED_HOME/state/thread_applied")"
+check_eq "线程规则: 状态文件 4 行" 4 "$(wc -l < "$SCHED_HOME/state/thread_applied" | tr -d ' ')"
+check_contains "线程规则: 摘要显示已绑定 4 个" "线程规则: 已启用（3 条规则 / 1 个应用，当前绑定 4 个线程）" "$OUT"
+run thread
+check_eq "thread 命令退出码" 0 "$LAST_RC"
+check_contains "thread 输出已启用" "状态: 已启用（当前模式 gaming）" "$OUT"
+check_contains "thread 输出规则 3 条" "规则 (3):" "$OUT"
+check_contains "thread 输出 UnityMain 规则" "com.tencent.tmgp.cod{UnityMain} = big (mask c0)" "$OUT"
+check_contains "thread 输出默认规则" "com.tencent.tmgp.cod = little (mask 3f)" "$OUT"
+check_contains "thread 输出目标进程" "目标进程: 4242" "$OUT"
+check_contains "thread 输出已绑定 4 个线程" "已绑定线程 (4):" "$OUT"
+check_contains "thread 输出绑定明细" "tid=4242  mask=c0  UnityMain" "$OUT"
+run json
+check_contains "json 线程规则已启用" '"thread":{"enabled":true' "$OUT"
+check_contains "json 线程规则计数" '"rules":3,"apps":["com.tencent.tmgp.cod"],"applied":4}' "$OUT"
+check_contains "json 线程规则激活时 cpuset top-app=0-7" '"cpuset":{"top-app":"0-7"' "$OUT"
+
+# 用户覆盖：conf/threads.conf 优先，线程名支持通配符
+cat > "$SCHED_HOME/conf/threads.conf" <<'EOF'
+com.tencent.tmgp.cod{Unity*}=big
+com.tencent.tmgp.cod=little
+EOF
+run mode gaming
+check_eq "线程规则覆盖: 退出码" 0 "$LAST_RC"
+check_eq "线程规则覆盖: 通配符 UnityMain→c0" "c0" "$(cat "$MOCK_STATE/affinity/4242")"
+check_eq "线程规则覆盖: 通配符 UnityGfxDeviceW→c0" "c0" "$(cat "$MOCK_STATE/affinity/4243")"
+check_eq "线程规则覆盖: 其它线程→3f" "3f" "$(cat "$MOCK_STATE/affinity/4244")"
+run thread
+check_contains "线程规则覆盖: 使用 conf/threads.conf" "规则文件: $SCHED_HOME/conf/threads.conf" "$OUT"
+check_contains "线程规则覆盖: 规则 2 条" "规则 (2):" "$OUT"
+check_contains "线程规则覆盖: 显示通配符规则" "com.tencent.tmgp.cod{Unity*} = big (mask c0)" "$OUT"
+rm -f "$SCHED_HOME/conf/threads.conf"
+
+run mode normal
+check_not_contains "离开 gaming: 摘要不再出现线程规则" "线程规则:" "$OUT"
+check_eq "离开 gaming: UnityMain 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4242")"
+check_eq "离开 gaming: UnityGfxDeviceW 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4243")"
+check_eq "离开 gaming: Worker Thread 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4244")"
+check_eq "离开 gaming: 清理 thread_applied" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+check_eq "离开 gaming: 清理 thread_active" 0 "$([ -f "$SCHED_HOME/state/thread_active" ] && echo 1 || echo 0)"
+teardown_game_proc
+
+# 运行时发现新线程（守护进程轮询路径见第 11 节）；这里验证无游戏进程时不报错
+run mode gaming
+check_eq "无游戏进程: gaming 退出码" 0 "$LAST_RC"
+check_contains "无游戏进程: 摘要规则启用但绑定 0 个" "当前绑定 0 个线程" "$OUT"
+run mode normal
 
 # ---- 3. benchmark ----
 run mode benchmark
@@ -505,9 +603,17 @@ printf 'KLUDG4UHDB-B2D1\n' > "$SCHED_SYS_ROOT/block/sda/device/model"
 
 # ---- 8. restore 基线 ----
 run mode benchmark
+setup_game_proc
 run mode gaming
-check_eq "restore 前 cpuset top-app=gaming 值" "6-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
+check_eq "restore 前 cpuset top-app=gaming 值" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
+check_eq "restore 前线程已绑定(UnityMain=c0)" "c0" "$(cat "$MOCK_STATE/affinity/4242")"
+check_contains "restore 前存在线程绑定记录" "4242|c0|UnityMain" "$(cat "$SCHED_HOME/state/thread_applied")"
 run restore
+check_eq "restore 恢复线程 UnityMain=ff" "ff" "$(cat "$MOCK_STATE/affinity/4242")"
+check_eq "restore 恢复线程 Worker Thread=ff" "ff" "$(cat "$MOCK_STATE/affinity/4244")"
+check_eq "restore 删除 thread_applied" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+check_eq "restore 删除 thread_active" 0 "$([ -f "$SCHED_HOME/state/thread_active" ] && echo 1 || echo 0)"
+teardown_game_proc
 check_eq "restore 退出码" 0 "$LAST_RC"
 check_eq "restore policy0 governor" schedutil "$(cat "$P0/scaling_governor")"
 check_eq "restore policy0 min" 300000 "$(cat "$P0/scaling_min_freq")"
@@ -552,7 +658,7 @@ check_eq "内置: 不修改 fas-rs/mode" balance "$(cat "$SCHED_DEV_ROOT/fas_rs/
 check_eq "内置: 不修改 uperf/cur_powermode" balance "$(cat "$SCHED_SDCARD/Android/yc/uperf/cur_powermode")"
 check_not_contains "内置: 摘要不含 delegate" "delegate" "$OUT"
 check_contains "内置: guard 仍守护 vm" "vm/swappiness|60" "$(cat "$SCHED_HOME/state/guard.spec")"
-check_contains "内置: guard 守护 cpuset top-app" "cpuset/top-app/cpus|6-7" "$(cat "$SCHED_HOME/state/guard.spec")"
+check_contains "内置: guard 守护 cpuset top-app" "cpuset/top-app/cpus|0-7" "$(cat "$SCHED_HOME/state/guard.spec")"
 check_contains "内置: guard 守护 cpuset background" "cpuset/background/cpus|4-5" "$(cat "$SCHED_HOME/state/guard.spec")"
 
 run detect
@@ -582,7 +688,8 @@ check_contains "app list 列出 bench 规则" "com.example.bench → benchmark" 
 # ---- 11. 守护进程：写 mode_target 即切模式 + 超时回退 ----
 rm -rf "$SCHED_DEV_ROOT/fas_rs" "$SCHED_SDCARD/Android"
 printf 'GUARD_ENABLED=0\n' > "$SCHED_HOME/conf/sched.conf"
-run mode normal
+run mode normal --no-lock
+setup_game_proc
 sh "$ROOT/daemon.sh" >/dev/null 2>&1 &
 DAEMON_PID=$!
 sleep 1
@@ -590,6 +697,21 @@ printf 'gaming' > "$SCHED_HOME/state/mode_target"
 sleep 3
 check_eq "daemon: 外部写 mode_target=gaming 生效" gaming "$(cat "$SCHED_HOME/state/mode_applied")"
 check_eq "daemon: CPU 跟着变(gaming policy0 max)" 1800000 "$(cat "$P0/scaling_max_freq")"
+# 守护进程路径同样要应用 cpuset（回归：daemon 曾经没加载 cpuset.sh）
+check_eq "daemon: cpuset foreground=0-3" "0-3" "$(cat "$SCHED_DEV_ROOT/cpuset/foreground/cpus")"
+check_eq "daemon: cpuset background=4-5" "4-5" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
+check_eq "daemon: cpuset top-app 0-7(线程规则放开)" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
+check_eq "daemon: 线程规则绑定 UnityMain=c0" "c0" "$(cat "$MOCK_STATE/affinity/4242" 2>/dev/null)"
+check_eq "daemon: 线程规则绑定 UnityGfxDeviceW=c0" "c0" "$(cat "$MOCK_STATE/affinity/4243" 2>/dev/null)"
+check_eq "daemon: 线程规则绑定 Worker Thread=3f" "3f" "$(cat "$MOCK_STATE/affinity/4244" 2>/dev/null)"
+# 运行中新建的线程，由守护进程下一轮轮询补绑
+mkdir -p "$TMP/proc/4246" "$TMP/proc/4242/task/4246"
+printf 'LateThread\n' > "$TMP/proc/4242/task/4246/comm"
+_i=0
+while [ "$(cat "$MOCK_STATE/affinity/4246" 2>/dev/null)" != "3f" ] && [ "$_i" -lt 8 ]; do
+  sleep 1; _i=$((_i + 1))
+done
+check_eq "daemon: 运行中新建线程自动补绑(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4246" 2>/dev/null)"
 # 超时回退：等 benchmark 应用后再把 deadline 改成过去时间
 printf 'benchmark' > "$SCHED_HOME/state/mode_target"
 _i=0
@@ -597,6 +719,9 @@ while [ "$(cat "$SCHED_HOME/state/mode_applied" 2>/dev/null)" != "benchmark" ] &
   sleep 1; _i=$((_i + 1))
 done
 check_eq "daemon: benchmark 已应用" benchmark "$(cat "$SCHED_HOME/state/mode_applied")"
+check_eq "daemon: 切 benchmark 恢复线程 UnityMain=ff" "ff" "$(cat "$MOCK_STATE/affinity/4242" 2>/dev/null)"
+check_eq "daemon: 切 benchmark 清理线程状态" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+teardown_game_proc
 printf '%s' "$(( $(date +%s) - 1 ))" > "$SCHED_HOME/state/benchmark_deadline"
 _i=0
 while [ "$(cat "$SCHED_HOME/state/mode_applied" 2>/dev/null)" != "normal" ] && [ "$_i" -lt 10 ]; do
@@ -626,28 +751,13 @@ check_eq "app: 离开应用恢复 normal" normal "$(cat "$SCHED_HOME/state/mode_
 check_eq "app: 离开后清理 active" 0 "$([ -f "$SCHED_HOME/state/app_active" ] && echo 1 || echo 0)"
 check_eq "app: 离开后清理 return" 0 "$([ -f "$SCHED_HOME/state/app_return_mode" ] && echo 1 || echo 0)"
 
-# 再进游戏 → 应用内手动切模式 → 暂停接管
+# 再进游戏 → 自动接管 gaming → app off 恢复进入前模式
 printf 'com.example.game' > "$MOCK_STATE/foreground"
 _i=0
 while [ "$(cat "$SCHED_HOME/state/mode_applied" 2>/dev/null)" != "gaming" ] && [ "$_i" -lt 12 ]; do
   sleep 1; _i=$((_i + 1))
 done
-run mode normal
-check_eq "app: 应用内手动切 normal" normal "$(cat "$SCHED_HOME/state/mode_applied")"
-sleep 5
-check_eq "app: 手动切后被暂停不抢回" normal "$(cat "$SCHED_HOME/state/mode_applied")"
-check_eq "app: 记录 skip" com.example.game "$(cat "$SCHED_HOME/state/app_skip" 2>/dev/null)"
-check_eq "app: 暂停后清理 active" 0 "$([ -f "$SCHED_HOME/state/app_active" ] && echo 1 || echo 0)"
-
-# 回桌面再进游戏 → 重新接管
-printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
-sleep 5
-printf 'com.example.game' > "$MOCK_STATE/foreground"
-_i=0
-while [ "$(cat "$SCHED_HOME/state/mode_applied" 2>/dev/null)" != "gaming" ] && [ "$_i" -lt 12 ]; do
-  sleep 1; _i=$((_i + 1))
-done
-check_eq "app: 重新进入再次接管 gaming" gaming "$(cat "$SCHED_HOME/state/mode_applied")"
+check_eq "app: 再次进入游戏接管 gaming" gaming "$(cat "$SCHED_HOME/state/mode_applied")"
 
 run app off
 check_eq "app off 退出码" 0 "$LAST_RC"
@@ -668,6 +778,54 @@ while [ "$(cat "$SCHED_HOME/state/mode_applied" 2>/dev/null)" != "normal" ] && [
   sleep 1; _i=$((_i + 1))
 done
 check_eq "app: 关闭重开后再离开仍恢复 normal" normal "$(cat "$SCHED_HOME/state/mode_applied")"
+
+# 手动选择全局模式 → 暂停应用自动接管（回归：回到管理器 / 默认 normal 应用不再被切回普通）
+run app set com.tencent.mm normal
+printf 'com.tencent.mm' > "$MOCK_STATE/foreground"
+_i=0
+while [ "$(cat "$SCHED_HOME/state/app_active" 2>/dev/null)" != "com.tencent.mm" ] && [ "$_i" -lt 12 ]; do
+  sleep 1; _i=$((_i + 1))
+done
+check_eq "lock: 默认 normal 应用被接管" com.tencent.mm "$(cat "$SCHED_HOME/state/app_active" 2>/dev/null)"
+run mode gaming
+check_eq "lock: 手动全局 gaming 生效" gaming "$(cat "$SCHED_HOME/state/mode_applied")"
+check_eq "lock: skip=*" '*' "$(cat "$SCHED_HOME/state/app_skip" 2>/dev/null)"
+check_eq "lock: 清理 active" 0 "$([ -f "$SCHED_HOME/state/app_active" ] && echo 1 || echo 0)"
+sleep 6
+check_eq "lock: 管理器前台保持 gaming" gaming "$(cat "$SCHED_HOME/state/mode_applied")"
+printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
+sleep 5
+printf 'com.tencent.mm' > "$MOCK_STATE/foreground"
+sleep 6
+check_eq "lock: 回到普通应用仍保持 gaming" gaming "$(cat "$SCHED_HOME/state/mode_applied")"
+check_eq "lock: 锁定后无 active" 0 "$([ -f "$SCHED_HOME/state/app_active" ] && echo 1 || echo 0)"
+run app list
+check_contains "lock: app list 提示全局模式暂停" "手动选择了全局模式" "$OUT"
+
+# 修改任意应用规则 → 解除锁定并恢复自动接管
+run app set com.tencent.mm normal
+check_eq "lock: app set 清除 skip" 0 "$([ -f "$SCHED_HOME/state/app_skip" ] && echo 1 || echo 0)"
+_i=0
+while [ "$(cat "$SCHED_HOME/state/app_active" 2>/dev/null)" != "com.tencent.mm" ] && [ "$_i" -lt 12 ]; do
+  sleep 1; _i=$((_i + 1))
+done
+check_eq "lock: 改规则后恢复接管 normal" normal "$(cat "$SCHED_HOME/state/mode_applied")"
+check_eq "lock: 改规则后 active 重建" com.tencent.mm "$(cat "$SCHED_HOME/state/app_active" 2>/dev/null)"
+
+# 再手动切全局模式（锁定）→ app on 可恢复接管
+run mode gaming
+check_eq "lock2: 手动全局 gaming" gaming "$(cat "$SCHED_HOME/state/mode_applied")"
+run app on
+check_eq "lock2: app on 清除 skip" 0 "$([ -f "$SCHED_HOME/state/app_skip" ] && echo 1 || echo 0)"
+_i=0
+while [ "$(cat "$SCHED_HOME/state/app_active" 2>/dev/null)" != "com.tencent.mm" ] && [ "$_i" -lt 12 ]; do
+  sleep 1; _i=$((_i + 1))
+done
+check_eq "lock2: app on 后恢复接管 normal" normal "$(cat "$SCHED_HOME/state/mode_applied")"
+
+# --no-lock（开机初始化 / 跑分超时内部调用）不写全局锁定
+run mode normal --no-lock
+check_eq "lock: --no-lock 不写 skip" 0 "$([ -f "$SCHED_HOME/state/app_skip" ] && echo 1 || echo 0)"
 
 kill "$DAEMON_PID" 2>/dev/null
 wait "$DAEMON_PID" 2>/dev/null   # 等守护退出，避免残留进程干扰下一轮
@@ -764,6 +922,8 @@ check_contains "json powersave gpu profile" '"gpu":{"governor":"msm-adreno-tz","
 check_contains "json powersave 刷新率 60" '"refresh":"60","touch":"normal","vm":["","","","","",""],"benchmark_timeout":0,"cpuset":{"enabled":false' "$OUT"
 check_contains "json gaming cpuset 配置" '"cpuset":{"enabled":true,"top_app":"big","ui":"little:0-3","foreground":"little:0-3","background":"little:4-5","system_background":"little:4-5","restricted":"little:4-5"}' "$OUT"
 check_contains "json cpuset 当前值" '"cpuset":{"top-app":"0-7"' "$OUT"
+check_contains "json 线程规则未启用" '"thread":{"enabled":false' "$OUT"
+check_contains "json 线程规则空计数" '"rules":0,"apps":[],"applied":0}' "$OUT"
 check_contains "json benchmark 小核锁定" '"little":{"governor":"performance","min":1800000,"max":1800000,"up_limit":"","down_limit":"","hispeed":0,"boost":""}' "$OUT"
 check_contains "json benchmark gpu force" '"gpu":{"governor":"performance","min":700000000,"max":700000000,"adrenoboost":"3","force_on":true}' "$OUT"
 check_contains "json benchmark 超时" '"benchmark_timeout":600' "$OUT"
@@ -776,7 +936,7 @@ check_eq "json 只读：不改 mode_applied" normal "$(cat "$SCHED_HOME/state/mo
 _json_log_after=$(wc -c < "$SCHED_HOME/log/sched.log" 2>/dev/null | tr -d ' ')
 check_eq "json 只读：不写日志" "$_json_log_before" "$_json_log_after"
 if command -v python3 >/dev/null 2>&1; then
-  _json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["profiles"]["gaming"]["gpu"]["min"]==700000000 and d["state"]["mode_applied"]=="normal" and d["profiles"]["normal"]["little"]["max"]==1800000 and d["profiles"]["normal"]["gpu"]["max"]==700000000 and d["profiles"]["powersave"]["gpu"]["max"]==410000000 and d["profiles"]["gaming"]["cpuset"]["enabled"] is True and d["profiles"]["gaming"]["cpuset"]["top_app"]=="big" and d["profiles"]["gaming"]["cpuset"]["background"]=="little:4-5" and d["profiles"]["normal"]["cpuset"]["enabled"] is False and d["state"]["foreground"]=="com.android.launcher3" and "manager" not in d and len(d["installed"])==3 and d["installed_at"]>0 and d["labels"]["com.tencent.mm"]=="微信" and len(d["apps"])==3 and all(a["mode"]=="normal" for a in d["apps"]); print("ok")' 2>/dev/null)
+  _json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["profiles"]["gaming"]["gpu"]["min"]==700000000 and d["state"]["mode_applied"]=="normal" and d["profiles"]["normal"]["little"]["max"]==1800000 and d["profiles"]["normal"]["gpu"]["max"]==700000000 and d["profiles"]["powersave"]["gpu"]["max"]==410000000 and d["profiles"]["gaming"]["cpuset"]["enabled"] is True and d["profiles"]["gaming"]["cpuset"]["top_app"]=="big" and d["profiles"]["gaming"]["cpuset"]["background"]=="little:4-5" and d["profiles"]["normal"]["cpuset"]["enabled"] is False and d["thread"]["enabled"] is False and d["thread"]["rules"]==0 and d["state"]["foreground"]=="com.android.launcher3" and "manager" not in d and len(d["installed"])==3 and d["installed_at"]>0 and d["labels"]["com.tencent.mm"]=="微信" and len(d["apps"])==3 and all(a["mode"]=="normal" for a in d["apps"]); print("ok")' 2>/dev/null)
   check_eq "json 可被标准解析器解析" ok "$_json_ok"
 fi
 # 带应用规则时 json 同步反映

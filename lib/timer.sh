@@ -14,4 +14,4 @@ _sp=$!
 printf '%s %s' "$_sp" "$$" > "$_pidfile"
 wait "$_sp"
 [ "$?" -eq 0 ] || exit 0
-sh "$_sched" mode normal >/dev/null 2>&1
+sh "$_sched" mode normal --no-lock >/dev/null 2>&1

@@ -9,7 +9,7 @@
 #   SCHED_SDCARD        外置存储根（默认 /sdcard）
 #   SCHED_MODULES_DIR   Magisk 模块目录（默认 /data/adb/modules）
 
-SCHED_VERSION="1.0.1"
+SCHED_VERSION="1.0.2"
 
 SCHED_HOME="${SCHED_HOME:-/data/adb/perf-sched}"
 SCHED_SYS="${SCHED_SYS_ROOT:-/sys}"
@@ -36,6 +36,8 @@ STATE_GUARD_TMP="$STATE_DIR/guard.spec.tmp"
 STATE_BENCH_DEADLINE="$STATE_DIR/benchmark_deadline"
 STATE_SUMMARY="$STATE_DIR/summary.txt"
 STATE_DAEMON_PID="$STATE_DIR/daemon.pid"
+STATE_THREAD_ACTIVE="$STATE_DIR/thread_active"   # 内容为当前生效的线程规则文件路径
+STATE_THREAD_APPLIED="$STATE_DIR/thread_applied" # 每行 tid|mask|comm（已绑定的线程）
 LOCK_DIR="$SCHED_HOME/.lock"
 
 # 应用独立模式管理的状态文件与规则文件

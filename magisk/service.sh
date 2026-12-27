@@ -16,8 +16,9 @@ sleep 5
 # 初始化数据目录 + 抓取基线（基线只在第一次抓）
 sh "$SCHED" init >/dev/null 2>&1
 
-# 应用开机默认模式（可用 PERF_SCHED_BOOT_MODE 环境或改这里）
-sh "$SCHED" mode "${PERF_SCHED_BOOT_MODE:-normal}" >/dev/null 2>&1
+# 开机重置为默认模式：不算手动切模式，不写入全局锁定；上一次的手动锁定与接管状态一并清理
+rm -f "$SCHED_HOME/state/app_skip" "$SCHED_HOME/state/app_active" "$SCHED_HOME/state/app_return_mode"
+sh "$SCHED" mode "${PERF_SCHED_BOOT_MODE:-normal}" --no-lock >/dev/null 2>&1
 
 # 停掉可能残留的旧守护
 if [ -f "$SCHED_HOME/state/daemon.pid" ]; then

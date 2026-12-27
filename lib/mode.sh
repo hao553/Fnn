@@ -43,6 +43,9 @@ load_profile() {
   CPUSET_ENABLED=0
   CPUSET_TOP_APP=""; CPUSET_UI=""; CPUSET_FOREGROUND=""; CPUSET_BACKGROUND=""
   CPUSET_SYSTEM_BACKGROUND=""; CPUSET_RESTRICTED=""
+  # 线程级规则（按线程名绑核）默认关闭，profile 里显式 THREAD_ENABLED=1 才启用
+  THREAD_ENABLED=0
+  THREAD_RULES_FILE="threads.conf"
 
   . "$_pf"
   return 0
@@ -120,8 +123,19 @@ apply_mode() {
   # 内存轻量调度
   apply_mem
 
+  # 线程级规则（按线程名绑核）：可用时把 top-app 组级限制放开为 all，
+  # 否则保留 profile 的 CPUSET_TOP_APP（退回原来的 cpuset 分组行为）
+  THREAD_ACTIVE=0
+  THREAD_ACTIVE_RULES=""
+  if thread_prepare; then
+    CPUSET_TOP_APP="all"
+  fi
+
   # 线程亲和性（cpuset）：profile 启用时写入，否则恢复基线
   cpuset_sync
+
+  # 线程级规则：启用则记录并开始绑定；否则恢复之前绑定
+  thread_sync_mode
 
   # 固化守护规格
   if [ "${GUARD_ENABLED:-1}" = "1" ] && [ -s "$STATE_GUARD_TMP" ]; then
@@ -153,7 +167,7 @@ apply_mode() {
 
 # 从 sysfs 现场重读并生成摘要
 write_summary() {
-  local _mode=$1 _out _p _gov _min _max _d _cs
+  local _mode=$1 _out _p _gov _min _max _d _cs _ts
 
   detect_cpu_clusters >/dev/null 2>&1
   find_gpu >/dev/null 2>&1
@@ -191,17 +205,21 @@ GPU: $(read_val "$GPU_DEVFREQ/governor")  $(read_val "$GPU_DEVFREQ/min_freq") ~ 
   _cs=$(cpuset_current_line 2>/dev/null) && _out="${_out}
 线程亲和性: $_cs"
 
+  _ts=$(thread_summary_text 2>/dev/null) && _out="${_out}
+线程规则: $_ts"
+
   printf '%s\n' "$_out" > "$STATE_SUMMARY"
 }
 
 # ---------- 子命令 ----------
 
 cmd_mode() {
-  local _arg=${1:-} _no_timeout=0 _fg
+  local _arg=${1:-} _no_timeout=0 _no_lock=0
   [ $# -gt 0 ] && shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --no-timeout) _no_timeout=1 ;;
+      --no-lock) _no_lock=1 ;;
       *) err "未知参数: $1"; return 2 ;;
     esac
     shift
@@ -217,11 +235,12 @@ cmd_mode() {
   BENCH_NO_TIMEOUT=$_no_timeout
   printf '%s' "$_arg" > "$STATE_MODE_TARGET"
   apply_mode "$_arg" cli || { err "应用模式失败"; return 1; }
-  # 手动切模式：若当前有应用规则接管，尊重手动结果并暂停接管，直到前台应用切换
-  if [ -f "$STATE_APP_ACTIVE" ]; then
+  # 手动切模式：暂停应用规则自动接管（state/app_skip=*），避免打开管理器 / WebUI 宿主 /
+  # 其它默认 normal 应用时被规则切回普通模式；在应用页修改规则或重开应用独立模式开关后恢复。
+  # --no-lock：开机初始化 / 跑分超时回退等内部调用，不写入全局锁定。
+  if [ "$_no_lock" != "1" ]; then
     rm -f "$STATE_APP_ACTIVE" "$STATE_APP_RETURN"
-    _fg=$(foreground_pkg 2>/dev/null)
-    [ -n "$_fg" ] && printf '%s' "$_fg" > "$STATE_APP_SKIP"
+    printf '%s' '*' > "$STATE_APP_SKIP"
   fi
   say "已切换到: $(mode_label "$_arg")"
   cat "$STATE_SUMMARY"
@@ -419,7 +438,7 @@ cmd_status() {
 }
 
 cmd_detect() {
-  local _r _d _m _i _f _found _p _path _hot _def _g
+  local _r _d _m _i _f _found _p _path _hot _def _g _tf
 
   load_platform
   say "== Fnn 环境探测 =="
@@ -486,6 +505,16 @@ cmd_detect() {
     say "cpuset: 未找到 cpuset 目录（跳过线程亲和性）"
   fi
 
+  if _tf=$(thread_rules_path 2>/dev/null); then
+    if [ -f "$STATE_THREAD_ACTIVE" ]; then
+      say "线程规则: 已启用（规则文件 $_tf，已绑定 $(thread_applied_count) 个线程）"
+    else
+      say "线程规则: 未启用（规则文件 $_tf）"
+    fi
+  else
+    say "线程规则: 未找到规则文件（默认 profiles/threads.conf）"
+  fi
+
   say "调度引擎: 内置（不依赖 fas-rs / Uperf / Scene）"
   say "GUARD_ENABLED=${GUARD_ENABLED}  GUARD_LOCK_FREQ=${GUARD_LOCK_FREQ}  BENCHMARK_TIMEOUT=${BENCHMARK_TIMEOUT}"
   return 0
@@ -500,6 +529,9 @@ cmd_restore() {
     return 0
   fi
   acquire_lock
+  ensure_dirs
+  # 先解除线程级绑定（恢复全部 CPU），再还原其它节点
+  thread_disable
 
   # 先解除 SurfaceFlinger 的强制模式覆盖
   command -v service >/dev/null 2>&1 && service call SurfaceFlinger 1035 i32 -1 >/dev/null 2>&1
@@ -523,9 +555,10 @@ cmd_restore() {
         "$STATE_TOUCH_OVERRIDE" "$STATE_GUARD_SPEC" "$STATE_GUARD_TMP" \
         "$STATE_BENCH_DEADLINE" "$STATE_SUMMARY" \
         "$STATE_APP_AUTO" "$STATE_APP_ACTIVE" "$STATE_APP_RETURN" \
-        "$STATE_APP_FG" "$STATE_APP_SKIP"
+        "$STATE_APP_FG" "$STATE_APP_SKIP" \
+        "$STATE_THREAD_ACTIVE" "$STATE_THREAD_APPLIED"
   release_lock
-  say "已恢复基线（CPU / GPU / 刷新率 / 触控 / 内存 vm / 线程亲和性 / 应用接管状态）"
+  say "已恢复基线（CPU / GPU / 刷新率 / 触控 / 内存 vm / 线程亲和性 / 线程规则 / 应用接管状态）"
   say "提示：跑分等模式下改过的 governor 已切回，守护进程若在运行请手动停掉"
   return 0
 }

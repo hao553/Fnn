@@ -413,6 +413,41 @@ function mode_json(mode, label,   s) {
   return jstr(mode) ":" s
 }
 
+
+# ---------------- 线程规则 ----------------
+function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied, cr, trimline) {
+  marker = ENVIRON["PS_THREAD_ACTIVE"]
+  rf = ""
+  if (marker != "") {
+    if ((getline line < marker) > 0) rf = trim(line)
+    close(marker)
+  }
+  n = 0; apps = ""; applied = 0
+  if (rf != "") {
+    while ((getline line < rf) > 0) {
+      sub(/\r$/, "", line)
+      line = trim(line)
+      if (line == "" || line ~ /^#/) continue
+      i = index(line, "=")
+      if (i <= 1) continue
+      lhs = trim(substr(line, 1, i - 1))
+      if (lhs !~ /^[A-Za-z0-9_.]+(\{[A-Za-z0-9_ *?${}-]+\})?$/) continue
+      pkg = lhs
+      sub(/\{.*$/, "", pkg)
+      if (pkg == "") continue
+      n++
+      if (!(pkg in TH_APP_SEEN)) { TH_APP_SEEN[pkg] = 1; apps = apps (apps == "" ? "" : ",") jstr(pkg) }
+    }
+    close(rf)
+    while ((getline line < ENVIRON["PS_THREAD_APPLIED"]) > 0) {
+      if (line != "") applied++
+    }
+    close(ENVIRON["PS_THREAD_APPLIED"])
+  }
+  return "{\"enabled\":" (rf != "" ? "true" : "false") \
+    ",\"path\":" jstr(rf) ",\"rules\":" n ",\"apps\":[" apps "],\"applied\":" applied "}"
+}
+
 # ---------------- 显示模式 / 应用规则 / 日志 ----------------
 function modes_json(   s, lines, n, i, a, out) {
   s = file_read(ENVIRON["PS_STATE"] "/display_modes")
@@ -602,6 +637,7 @@ BEGIN {
     }
   }
   print "\"cpuset\":{" cset "},"
+  print "\"thread\":" thread_json() ","
   print "\"cpu\":{\"little\":" cpu_live_json("L") ",\"big\":" cpu_live_json("B") ",\"gpu\":" gpu_live_json() "},"
   print "\"profiles\":{" mode_json("normal", "普通") "," mode_json("gaming", "游戏") "," mode_json("benchmark", "跑分") "," mode_json("powersave", "省电") "},"
   print "\"apps\":[" apps_json() "],"

@@ -16,6 +16,7 @@ export SCHED_ROOT
 . "$SCHED_ROOT/lib/touch.sh"
 . "$SCHED_ROOT/lib/mem.sh"
 . "$SCHED_ROOT/lib/cpuset.sh"
+. "$SCHED_ROOT/lib/threads.sh"
 . "$SCHED_ROOT/lib/app.sh"
 . "$SCHED_ROOT/lib/mode.sh"
 . "$SCHED_ROOT/lib/web.sh"
@@ -31,7 +32,8 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
         查看 / 切换模式
         normal    普通模式（schedutil，小核 700–1800 MHz、大核 900–1900 MHz、GPU 400–700 MHz）
         gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 锁 700 MHz，触控与刷新率最高；
-                  并做线程亲和性安排：大核跑前台重负载、4 个小核跑前台、2 个小核跑后台）
+                  线程级规则按线程名绑核：UnityMain / UnityGfxDeviceW → 大核，其余游戏线程 → 小核；
+                  未找到线程规则文件时退回 cpuset 分组：大核跑前台重负载、4 个小核跑前台、2 个跑后台）
         benchmark 跑分模式（全核 performance 锁最高频，默认 600 秒后自动回退 normal）
         powersave 省电模式（小核 300–1100 MHz、大核 500–1300 MHz、GPU 305–410 MHz，刷新率 60Hz）
   refresh [on|off|max|auto|<fps>|reset]
@@ -41,6 +43,8 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
   touch [on|off|max|normal|reset]
         查看 / 设置触控采样率（可整层开关；off 恢复基线，on=重新启用）
   mem         查看内存容量 / 颗粒 / zram 与当前 vm 参数（轻量内存调度状态）
+  thread [status|apply]
+        查看 / 重新应用线程规则（规则文件默认 profiles/threads.conf，可用 conf/threads.conf 覆盖）
   app [list|scan|set <包名> <模式>|del <包名>|clear|on|off|fg]
         应用独立模式管理：每个用户应用都有模式（默认普通），进入自动切模式、离开恢复进入前的模式
         list                          查看当前规则 / 已扫描的用户应用数量
@@ -54,7 +58,7 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
   status      当前状态摘要（模式 / 频率 / 刷新率 / 内存 / 应用接管 / 守护进程）
   json        输出完整状态 JSON（只读；供模块 WebUI 页面使用）
   detect      探测：平台、CPU 集群、GPU、显示模式列表、触控节点命中、内存
-  restore     恢复到首次运行前的基线（CPU/GPU/刷新率/触控/内存 vm/线程亲和性/应用接管状态）
+  restore     恢复到首次运行前的基线（CPU/GPU/刷新率/触控/内存 vm/线程亲和性/线程规则/应用接管状态）
   init        初始化数据目录并抓取基线快照
   daemon      前台运行守护进程（Magisk 开机脚本会后台拉起）
   version     版本号
@@ -71,6 +75,7 @@ case "$_cmd" in
   refresh) cmd_refresh "$@" ;;
   touch)   cmd_touch "$@" ;;
   mem)     cmd_mem "$@" ;;
+  thread)  cmd_thread "$@" ;;
   app)     cmd_app "$@" ;;
   status)  cmd_status "$@" ;;
   json)    cmd_json "$@" ;;

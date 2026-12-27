@@ -334,7 +334,7 @@
           </div>
           <button type="button" class="switch" id="apps-switch" aria-label="应用独立模式开关"></button>
         </div>
-        <p class="note">每个应用都有模式：用户应用默认普通模式，进入时自动切到所选模式，离开恢复进入前的模式；在应用内手动切过模式，离开前不再自动接管。</p>
+        <p class="note">每个应用都有模式：用户应用默认普通模式，进入时自动切到所选模式，离开恢复进入前的模式；在调度页手动选择全局模式后，应用自动接管会暂停，改任意应用规则或重开应用独立模式开关即恢复。</p>
         <div id="fg-bar"></div>
       </div>
 
@@ -514,6 +514,11 @@
       if (cs[map[i][0]]) parts.push(map[i][1] + ' ' + cs[map[i][0]]);
     }
     return parts.length ? parts.join(' · ') : '系统默认';
+  }
+  function threadBrief(t){
+    if (!t || !t.enabled) return '未启用';
+    return '已启用 · ' + (Number(t.rules) || 0) + ' 条规则' +
+      (Number(t.applied) > 0 ? ' · 已绑定 ' + t.applied + ' 个线程' : '');
   }
   function fmtCpuRange(o){
     if (!o || !(Number(o.min) > 0) || !(Number(o.max) > 0)) return '—';
@@ -732,6 +737,9 @@
     var p = curProfile();
     var cpu = DATA.cpu || {};
 
+    setText('ctl-hint', (st.app_skip === '*' && DATA.switches && DATA.switches.app)
+      ? '内置 · 全局模式已锁定（应用接管暂停）' : '内置 · 本模块接管');
+
     var segBtns = document.querySelectorAll('#seg button');
     for (var i = 0; i < segBtns.length; i++){
       segBtns[i].classList.toggle('on', segBtns[i].dataset.mode === applied);
@@ -755,6 +763,9 @@
       if (p.cpuset && p.cpuset.enabled){
         cset = '；线程亲和性：前台重负载 ' + cpusetSpec(p.cpuset.top_app) +
           '、前台 ' + cpusetSpec(p.cpuset.foreground) + '、后台 ' + cpusetSpec(p.cpuset.background);
+      }
+      if (DATA.thread && DATA.thread.enabled){
+        cset += '；线程规则已启用（' + (Number(DATA.thread.rules) || 0) + ' 条）';
       }
       htmlOf(desc, esc('schedutil 积极升频' +
         (p.little && p.little.hispeed > 0 ? '（小核 hispeed ' + mhzCpu(p.little.hispeed) + '）' : '') +
@@ -899,9 +910,10 @@
         }
       }
       var extra = !sw.app ? '应用独立模式已关闭'
+        : (st.app_skip === '*' ? '已暂停自动接管（手动选择了全局模式）· 点上方开关恢复'
         : (st.app_skip ? '已暂停自动接管（手动改过模式或跑分超时）'
         : (fgListed ? ('已设置 ' + modeLabel(assignedMode(st.foreground)) + '模式 · 等待守护进程接管')
-                   : '当前前台不在用户应用列表（桌面 / 系统界面）'));
+                   : '当前前台不在用户应用列表（桌面 / 系统界面）')));
       setHTML('fg-bar', '<div class="fg-bar"><div class="fg-dot"></div>' +
         '<div class="fg-main"><div class="fg-label">当前前台（守护进程识别）</div>' +
         '<div class="fg-pkg">' + esc(st.foreground ? fgDisplay(fg) : fg) + '</div>' +
@@ -1071,7 +1083,8 @@
       ['内存', (mem.total_gib || '?') + ' GiB（' + (mem.capacity_gb || '?') + 'GB 档）· 颗粒 ' + (mem.vendor || '未检测到') + (mem.zram ? ' · ' + mem.zram : '')],
       ['内存微调', mem.applied || '—'],
       ['线程亲和性', cpusetBrief(DATA.cpuset)],
-      ['应用独立模式', (sw.app ? '开启' : '关闭') + ' · ' + Math.max((DATA.apps || []).length, (DATA.installed || []).length) + ' 个应用' + (st.app_active ? ' · 接管中 ' + (appLabel(st.app_active) || st.app_active) : '')],
+      ['线程规则', threadBrief(DATA.thread)],
+      ['应用独立模式', (sw.app ? '开启' : '关闭') + ' · ' + Math.max((DATA.apps || []).length, (DATA.installed || []).length) + ' 个应用' + (st.app_skip === '*' ? ' · 已手动锁定（全局模式优先）' : '') + (st.app_active ? ' · 接管中 ' + (appLabel(st.app_active) || st.app_active) : '')],
       ['调度引擎', '内置（不依赖 fas-rs / Uperf / Scene）'],
       ['守护进程', st.daemon_running ? '运行中（pid ' + st.daemon_pid + '）' : '未运行'],
       ['守护重写', (sw.guard ? '开' : '关') + (sw.guard_lock_freq ? ' · 含 min/max 频率' : ' · 仅 governor / schedutil')]
@@ -1173,8 +1186,10 @@
 
     $('apps-switch').addEventListener('click', function(){
       if (!BRIDGE || !DATA) return;
-      var turningOn = !DATA.switches.app;
+      var locked = DATA.state && DATA.state.app_skip === '*' && DATA.switches.app;
+      var turningOn = locked ? true : !DATA.switches.app;
       runAction(turningOn ? 'app on' : 'app off', function(){
+        if (locked) return '应用自动接管已恢复';
         return turningOn ? '应用独立模式已开启' : '应用独立模式已关闭';
       });
     });

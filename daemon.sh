@@ -4,6 +4,7 @@
 #   2) 跑分模式倒计时：到期自动回退 normal
 #   3) 应用独立模式：每 APP_POLL_INTERVAL 秒（默认 4 秒）识别一次前台 App，按 conf/apps.conf 自动切模式
 #   4) 关键节点守护：每 4 秒把被系统改回的 governor / schedutil 参数重写回去（GUARD_ENABLED=1）
+#   5) 线程规则：游戏模式启用线程规则时，按线程名维护亲和性（新线程补绑、退出恢复）
 # 主循环里尽量用 shell 内建 read 读状态文件，减少子进程 fork，降低待机耗电与系统卡顿。
 
 SCHED_ROOT=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
@@ -16,6 +17,8 @@ export SCHED_ROOT
 . "$SCHED_ROOT/lib/display.sh"
 . "$SCHED_ROOT/lib/touch.sh"
 . "$SCHED_ROOT/lib/mem.sh"
+. "$SCHED_ROOT/lib/cpuset.sh"
+. "$SCHED_ROOT/lib/threads.sh"
 . "$SCHED_ROOT/lib/app.sh"
 . "$SCHED_ROOT/lib/mode.sh"
 
@@ -33,7 +36,7 @@ guard_apply() {
 
 run_daemon() {
   local _target _applied _dl _now _last_guard=0 _last_app=0
-  local _app_secs=${APP_POLL_INTERVAL:-4}
+  local _app_secs=${APP_POLL_INTERVAL:-4} _thread_cycle=0 _thread_force=0
 
   ensure_dirs || exit 1
   # 升级迁移：已有应用扫描结果时，补齐默认普通规则并缓存应用名（之后每轮不再重复）
@@ -84,6 +87,17 @@ run_daemon() {
         guard_apply
         _last_guard=$_now
       fi
+    fi
+
+    # 5) 线程规则：启用时每轮维护（约 2 秒一次），每 15 轮强制重写一遍；
+    #    若状态标记已被清掉但还残留绑定记录，则恢复线程到全部 CPU
+    if [ -f "$STATE_THREAD_ACTIVE" ]; then
+      _thread_cycle=$((_thread_cycle + 1))
+      _thread_force=0
+      [ $((_thread_cycle % 15)) -eq 0 ] && _thread_force=1
+      thread_runtime_poll "$_thread_force"
+    elif [ -s "$STATE_THREAD_APPLIED" ]; then
+      thread_disable
     fi
 
     sleep 2

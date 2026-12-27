@@ -9,7 +9,10 @@
 # 守护进程按 APP_POLL_INTERVAL（默认 4 秒）识别一次前台应用：
 #   - 进入命中规则的 App → 切到规则指定的模式，并记住进入前的模式
 #   - 离开该 App（前台变成未命中规则的应用，如桌面/系统界面）→ 自动切回进入前的模式
-#   - 在 App 内手动切过模式（或跑分超时）→ 尊重手动结果，离开前不再抢回
+#   - 手动切模式（全局）→ 写 state/app_skip=*，暂停应用自动接管，直到在应用页
+#     修改规则 / 重新开启应用独立模式开关；避免回到管理器（WebUI 宿主）或其它
+#     默认普通应用时把刚选的全局模式切回 normal
+#   - 跑分超时回退、离开被接管 App → 按规则恢复进入前的模式
 # 开关：conf/sched.conf 的 APP_MODE_ENABLED=1（默认开），可用 `sched app on|off` 临时覆盖
 # 已安装应用扫描：`sched app scan [--force]` 调 `pm list packages -3` 枚举用户层应用，
 #   写 state/app_installed（每行一个包名）与 state/app_installed_ts，TTL 见 APP_SCAN_TTL（默认 300 秒）
@@ -201,6 +204,9 @@ app_poll() {
   local _fg _mapped _applied _active _ret _skip _prev
 
   app_auto_effective || return 0
+  # 手动选择的全局模式优先：暂停接管，直到用户改应用规则或重开应用独立模式开关
+  _skip=$(read_val "$STATE_APP_SKIP")
+  [ "$_skip" = "*" ] && return 0
   if ! app_has_rules && [ ! -f "$STATE_APP_ACTIVE" ] && [ ! -f "$STATE_APP_RETURN" ]; then
     return 0
   fi
@@ -376,7 +382,11 @@ cmd_app() {
         say "规则接管中: 无"
       fi
       if [ -f "$STATE_APP_SKIP" ]; then
-        say "已暂停自动接管（手动改过模式或跑分超时）: $(read_val "$STATE_APP_SKIP")"
+        if [ "$(read_val "$STATE_APP_SKIP")" = "*" ]; then
+          say "已暂停自动接管（手动选择了全局模式；在应用页改规则或重开应用独立模式开关后恢复）"
+        else
+          say "已暂停自动接管（手动改过模式或跑分超时）: $(read_val "$STATE_APP_SKIP")"
+        fi
       fi
       return 0 ;;
     on|off)
@@ -451,6 +461,7 @@ cmd_app() {
         app_rule_del "$_pkg" || { err "更新规则失败: $APP_RULES_FILE"; return 1; }
         say "已删除规则: $_pkg"
       fi
+      rm -f "$STATE_APP_SKIP"
       if [ "$(read_val "$STATE_APP_ACTIVE")" = "$_pkg" ]; then
         _released=$(app_release_active)
         [ -n "$_released" ] && say "已恢复到进入应用前的模式: $_released"
