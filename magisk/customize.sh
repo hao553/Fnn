@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Magisk 安装钩子（由 Magisk 在刷入时执行）
 
-ui_print "- Fnn 调度模块（当前仅适配骁龙 4 Gen 1 / SM4375）"
+ui_print "- Fnn 调度模块（已真机验证骁龙 4 Gen 1 / SM4375；预适配 4 Gen 5 / 6 Gen 5，未真机验证）"
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 # webroot 的权限与 SELinux 上下文由 KernelSU / APatch 安装时自动设置
@@ -10,6 +10,7 @@ set_perm "$MODPATH/daemon.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 
+ui_print "- 测试 / 新机型适配 / 问题反馈请联系：861741279@qq.com"
 ui_print "- 安装完成，重启后生效"
 ui_print "- 内置 WebUI：KernelSU / APatch 在模块页点「打开」即可操作（无需额外 App）"
 ui_print "- 覆盖：CPU/GPU 频率、刷新率、触控采样率、轻量内存 vm 参数、按 App 自动切模式"

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Fnn（前身 perf-sched）—— 安卓用户态调度模块（先支持 骁龙 4 Gen 1 / SM4375）
+# Fnn（前身 perf-sched）—— 安卓用户态调度模块（已真机验证 SM4375；预适配 SM4850 / SM6850，未真机验证）
 # 三模式：normal（普通）/ gaming（游戏）/ benchmark（跑分）+ 刷新率 / 触控采样率调整
 # 纯内置调度：不依赖也不委托 fas-rs / Uperf / Scene 等外部模块。
 #
@@ -23,20 +23,20 @@ export SCHED_ROOT
 
 usage() {
   cat <<'EOF'
-Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系，当前适配 SM4375）
+Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系，已真机验证 SM4375；预适配 SM4850 / SM6850，未真机验证）
 纯内置调度：CPU / GPU / 显示 / 触控 / 内存全部由本模块直接写入设备节点，不依赖 fas-rs / Uperf / Scene。
 
 用法: sched <命令> [参数]
 
   mode [normal|gaming|benchmark|powersave] [--no-timeout]
         查看 / 切换模式
-        normal    普通模式（schedutil，小核 700–1800 MHz、大核 900–1900 MHz、GPU 400–700 MHz）
-        gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 锁 700 MHz，触控与刷新率最高；
-                  线程调度默认自动选核：按前台 App 线程 CPU 占用把前 2 名活跃线程分到两个大核、
-                  渲染线程保留大核名额、其余线程落小核（threads.conf 命中的线程仍按固定规则）；
-                  无 taskset 时退回 cpuset 分组：大核跑前台重负载、4 个小核跑前台、2 个跑后台）
+        normal    普通模式（schedutil，小核 700–1800 MHz、大核 900–1900 MHz、GPU 400–700 MHz，以 SM4375 为例）
+        gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 锁最高档，触控与刷新率最高；
+                  线程调度默认「保守分层 + 角色规则 + 仅补漏动态采样」：前景 top-app 的
+                  MAIN/RENDER 用大核、其余落小核，未命中规则的 UNKNOWN 持续高占用才升共享大核
+                  （threads.conf 命中的线程仍按固定规则）；无 taskset 时退回 cpuset 分组）
         benchmark 跑分模式（全核 performance 锁最高频，默认 600 秒后自动回退 normal）
-        powersave 省电模式（小核 300–1100 MHz、大核 500–1300 MHz、GPU 305–410 MHz，刷新率 60Hz）
+        powersave 省电模式（小核 300–1100 MHz、大核 500–1300 MHz、GPU 约 305–410 MHz，刷新率 60Hz）
   refresh [on|off|max|auto|<fps>|reset]
         查看 / 设置刷新率（可整层开关）
         on/off=打开/关闭刷新率调整（off 恢复系统默认）  max=最高可用  auto=恢复系统默认
@@ -66,6 +66,7 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
   version     版本号
 
 数据目录: /data/adb/perf-sched   （日志 log/sched.log，配置 conf/sched.conf）
+反馈联系: 861741279@qq.com
 EOF
 }
 

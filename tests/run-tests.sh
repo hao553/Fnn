@@ -178,8 +178,8 @@ printf 'cpu 100000 0 0 100000 0 0 0 0 0 0\n' > "$TMP/proc/stat"
 cat > "$TMP/bin/getprop" <<'EOF'
 #!/bin/sh
 case "$1" in
-  ro.soc.model) echo "SM4375" ;;
-  ro.board.platform) echo "testboard" ;;
+  ro.soc.model) echo "${MOCK_SOC_MODEL:-SM4375}" ;;
+  ro.board.platform) echo "${MOCK_BOARD_PLATFORM:-testboard}" ;;
   ro.boot.ddr_manufacturer) echo "SK Hynix" ;;
   ro.product.marketname) echo "Redmi Note 12 5G" ;;
   ro.product.model) echo "22111317C" ;;
@@ -1324,12 +1324,52 @@ check_not_contains "无 cpuset: 摘要不出现线程亲和性行" "线程亲和
 run mode normal
 mv "$SCHED_DEV_ROOT/cpuset.bak" "$SCHED_DEV_ROOT/cpuset"
 
+# ---- 13b. 新平台识别（SM4850 / SM6850，未真机验证）----
+cp "$SCHED_SYS_ROOT/devices/soc0/machine" "$TMP/machine.bak"
+printf 'Qualcomm Technologies, Inc. SM4850\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=SM4850 sh "$SCHED" detect 2>&1)
+check_contains "detect 识别平台 sm4850" "sm4850" "$OUT"
+printf 'Qualcomm Technologies, Inc. SM6850\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=SM6850 sh "$SCHED" detect 2>&1)
+check_contains "detect 识别平台 sm6850" "sm6850" "$OUT"
+printf 'Qualcomm Technologies, Inc. Malabar\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN MOCK_BOARD_PLATFORM=malabar sh "$SCHED" detect 2>&1)
+check_contains "detect 按代号 malabar 识别 sm4850" "sm4850" "$OUT"
+check_contains "新平台标注未真机验证" "未真机验证" "$OUT"
+cp "$TMP/machine.bak" "$SCHED_SYS_ROOT/devices/soc0/machine"
+# GPU 改为百分比后，新平台按自己的频点表锁最高档（模拟 SM4850：最高 840MHz）
+cp "$GPU/gpu_available_frequencies" "$TMP/gpu_avail.bak"
+cp "$GPU/devfreq/available_frequencies" "$TMP/gpu_devfreq_avail.bak"
+printf '840000000 700000000 600000000 500000000 400000000 305000000\n' > "$GPU/gpu_available_frequencies"
+printf '305000000 400000000 500000000 600000000 700000000 840000000\n' > "$GPU/devfreq/available_frequencies"
+run mode gaming
+check_eq "新平台 gaming GPU 锁最高档 840MHz" 840000000 "$(cat "$GPU/devfreq/max_freq")"
+check_eq "新平台 gaming GPU 下限 840MHz" 840000000 "$(cat "$GPU/devfreq/min_freq")"
+run mode normal
+check_eq "新平台 normal GPU 上限 100%→840MHz" 840000000 "$(cat "$GPU/devfreq/max_freq")"
+run mode powersave
+check_eq "新平台 powersave GPU 上限 27%≈400MHz" 400000000 "$(cat "$GPU/devfreq/max_freq")"
+run mode normal
+cp "$TMP/gpu_avail.bak" "$GPU/gpu_available_frequencies"
+cp "$TMP/gpu_devfreq_avail.bak" "$GPU/devfreq/available_frequencies"
+run mode gaming
+check_eq "恢复 SM4375 频点表后 gaming GPU=700MHz" 700000000 "$(cat "$GPU/devfreq/max_freq")"
+run mode normal
+
 # ---- 14. WebUI 更新检查静态检查（无服务器，直连 GitHub 公开接口）----
 _web=$(cat "$ROOT/magisk/webroot/index.html")
 check_contains "WebUI 含检查更新按钮" 'id="upd-check"' "$_web"
 check_contains "WebUI 直连 GitHub Release 接口" 'api.github.com/repos/' "$_web"
 check_contains "WebUI 备用源 jsDelivr module.prop" 'cdn.jsdelivr.net/gh/' "$_web"
 check_contains "WebUI 外部链接仅允许本仓库" 'hao553\/Fnn\/' "$_web"
+
+# ---- 15. v1.1.2 精简与反馈信息静态检查 ----
+check_not_contains "WebUI 已移除本次操作卡片" 'id="ops"' "$_web"
+check_not_contains "WebUI 已移除内置调度说明卡片" "内置调度" "$_web"
+check_contains "WebUI 含反馈邮箱" '861741279@qq.com' "$_web"
+_prop=$(cat "$ROOT/magisk/module.prop")
+check_contains "module.prop 版本 v1.1.2" 'version=v1.1.2' "$_prop"
+check_contains "module.prop versionCode 20" 'versionCode=20' "$_prop"
 
 echo
 echo "==== 测试结果: PASS=$PASS FAIL=$FAIL ===="

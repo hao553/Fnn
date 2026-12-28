@@ -282,22 +282,6 @@
         <div class="mem-grid" id="mem-grid"></div>
         <div class="card-foot" id="mem-foot"></div>
       </div>
-
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">内置调度</div>
-          <div class="hint">不依赖外部模块</div>
-        </div>
-        <p class="note">CPU、GPU、刷新率、触控采样率与内存微调全部由本模块直接写入设备节点；不委托 fas-rs / Uperf / Scene，也不会改动这些模块的配置。</p>
-      </div>
-
-      <div class="card linkcard">
-        <div>
-          <div class="card-title">应用独立模式</div>
-          <div class="sub" id="app-sum" style="margin-top:5px"></div>
-        </div>
-        <button type="button" class="ghost" data-goto="apps">管理 →</button>
-      </div>
     </section>
 
     <!-- ============ 显示 ============ -->
@@ -390,16 +374,6 @@
           <button type="button" class="ghost sm" id="upd-check">检查更新</button>
         </div>
         <div id="upd-body"></div>
-        <div class="upd-foot">直接查询 GitHub 公开 Release 接口，不经过任何中转服务器；需要设备能访问 GitHub。发现新版本后点按钮会用系统浏览器打开下载页。</div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">本次操作</div>
-          <div class="hint">通过 WebUI 执行</div>
-        </div>
-        <div class="ops" id="ops"></div>
-        <div class="card-foot">每次操作都调用模块里的 <code>sched</code>，完成后重新读取状态；标 ✗ 的会附上 stderr。</div>
       </div>
 
       <div class="card">
@@ -417,6 +391,14 @@
         </div>
         <p class="note">还原 CPU / GPU 频率、刷新率设置与 SF 强制、触控节点、内存 vm 参数与应用接管状态。</p>
         <button type="button" class="danger-btn" id="restore-btn">恢复基线（sched restore）</button>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">测试与反馈</div>
+          <div class="hint">Fnn v1.1.2</div>
+        </div>
+        <p class="note">测试、新机型适配或问题反馈请联系：<strong>861741279@qq.com</strong></p>
       </div>
     </section>
   </main>
