@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Magisk 安装钩子（由 Magisk 在刷入时执行）
 
-ui_print "- Fnn 调度模块（已真机验证骁龙 4 Gen 1 / SM4375；预适配 4 Gen 5 / 6 Gen 5，未真机验证）"
+ui_print "- Fnn 调度模块（已真机验证骁龙 4 Gen 1 / SM4375；预适配 4 Gen 2 / 4s Gen 2 / 4 Gen 4 / 4 Gen 5 与 6 Gen 5，未真机验证）"
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 # webroot 的权限与 SELinux 上下文由 KernelSU / APatch 安装时自动设置

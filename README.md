@@ -8,11 +8,11 @@
 
 一个用纯 `sh` 写的调度模块：**四个模式**（普通 / 省电 / 游戏 / 跑分）+ **屏幕刷新率与触控采样率调整**（各带独立开关）+ **轻量内存 vm 调度** + **应用独立模式管理** + **游戏模式线程亲和性（cpuset 分组 + 线程角色分层/动态补漏，兼容按线程名固定规则）** + **模块内置 WebUI 控制面板**。
 CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写入设备节点，不检测、不委托、也不修改 fas-rs / Uperf / Scene 等外部管理器。
-> **适配范围**：已真机验证 **骁龙 4 Gen 1（SM4375，俗称 4g1）**；另按公开规格预适配 **骁龙 4 Gen 5（SM4850）** 与 **骁龙 6 Gen 5（SM6850）**（**尚未真机验证**，具体表现未知，属于先行适配，首次使用请先跑 `sched detect` 并自行评估风险）。其他骁龙 4 系 / 6 系机型尚未适配，刷入前请先确认自己的 SoC，不要直接用于不认识的机型。
+> **适配范围**：已真机验证 **骁龙 4 Gen 1（SM4375，俗称 4g1）**；4 系已覆盖全部正式带 Gen 的型号——**骁龙 4 Gen 2（SM4450）**、**4s Gen 2（SM4635）**、**4 Gen 4（SM4450-AF）**、**4 Gen 5（SM4850）**，另预适配 **骁龙 6 Gen 5（SM6850）**。以上均为按公开规格预填（**尚未真机验证**，具体表现未知，属于先行适配，首次使用请先跑 `sched detect` 并自行评估风险）；高通未正式发布过 4 Gen 3。其他骁龙 4 系 / 6 系机型尚未适配，刷入前请先确认自己的 SoC，不要直接用于不认识的机型。
 
-项目长期面向**骁龙 4 系 / 6 系（Adreno GPU + kgsl 驱动）**，首个适配并真机验证的是**骁龙 4 Gen 1（SM4375）**，现已预置 **4 Gen 5（SM4850）** 与 **6 Gen 5（SM6850）** 的平台描述（未真机验证）；平台描述独立成文件，后续加新 SoC 只需要复制一个文件。
+项目长期面向**骁龙 4 系 / 6 系（Adreno GPU + kgsl 驱动）**，首个适配并真机验证的是**骁龙 4 Gen 1（SM4375）**，现已预置 **4 Gen 2（SM4450）**、**4s Gen 2（SM4635）**、**4 Gen 4（SM4450-AF）**、**4 Gen 5（SM4850）** 与 **6 Gen 5（SM6850）** 的平台描述（未真机验证）；平台描述独立成文件，后续加新 SoC 只需要复制一个文件。
 
-> 当前版本 **v1.1.3**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **507 项断言**（`tests/run-tests.sh`）；页面在 v1.0.x 做过端到端交互验证，v1.1.0 的版本更新检查已用无头浏览器验证全部状态（发现新版 / 已是最新 / 开发版领先 / 断网报错 / 备用源兜底），并做了内联脚本语法与 JSON 字段一致性检查（尚未重新跑完整 E2E），
+> 当前版本 **v1.1.4**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **517 项断言**（`tests/run-tests.sh`）；页面在 v1.0.x 做过端到端交互验证，v1.1.0 的版本更新检查已用无头浏览器验证全部状态（发现新版 / 已是最新 / 开发版领先 / 断网报错 / 备用源兜底），并做了内联脚本语法与 JSON 字段一致性检查（尚未重新跑完整 E2E），
 > 还没有在真机上验证过——第一次上真机请先看「排障」一节。
 
 **适配 / 测试机型：红米 Note 12 5G（Redmi Note 12 5G）**
@@ -29,7 +29,17 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 ## 后续计划（未实施）
 
 - **线程自动选核已落地（v1.1.0）**；**下一阶段重点是屏幕专项：刷新率与触控采样率**（切换稳定性、实际生效率、更多机型节点适配）；类 fas-rs 的按负载 / 帧率动态调频仍在构思，未动工。
-- 继续补充骁龙 4 系 / 6 系其他 SoC 的平台文件；GPU 频点、cpuset 核数与内存容量会先做自适应，减少逐机型写死。
+- 骁龙 4 系正式带 Gen 的型号已全部覆盖（目前仅 4 Gen 1 真机验证）；继续补充其他 4 系 / 6 系 SoC 的平台文件，并等待预适配平台的真机反馈；GPU 频点、cpuset 核数与内存容量会先做自适应，减少逐机型写死。
+
+## v1.1.4 更新摘要
+
+- **适配骁龙 4 系全部正式带 Gen 的型号（均按公开规格预填，未真机验证）**：
+  - 新增 `platforms/sm4450.sh`：骁龙 4 Gen 2（SM4450），2×A78 2.2GHz + 6×A55 2.0GHz，Adreno 613，FHD+ 120Hz；匹配 `sm4450` / `sd4gen2` / `4 gen 2` / `4gen2`；
+  - 新增 `platforms/sm4450-af.sh`：骁龙 4 Gen 4（SM4450-AF），2×A78 2.3GHz + 6×A55 2.0GHz，Adreno 613，FHD+ 120Hz；匹配 `sm4450-af` / `sd4gen4` / `4 gen 4` / `accelerated edition`，且不会误判成 4 Gen 2；
+  - 新增 `platforms/sm4635.sh`：骁龙 4s Gen 2（SM4635），2×A78 2.0GHz + 6×A55 1.8GHz，FHD+ 90Hz，代号 `pitti`；匹配 `sm4635` / `4s gen 2` / `pitti`；
+  - 连同已有的 4 Gen 1（SM4375，已真机验证）与 4 Gen 5（SM4850），4 系正式带 Gen 的型号已全部覆盖（高通未正式发布 4 Gen 3）；
+  - 新平台同样标注「未真机验证」，触控候选节点按高通常见路径预填，频点表 / 温控策略未知，首次使用请先看 `sched detect`；
+- 版本号 **v1.1.4 / versionCode 22**；回归测试扩到 **517 项断言**（新增 SM4450 / SM4450-AF / SM4635 / `pitti` 识别与防误判断言）。
 
 ## v1.1.3 更新摘要
 
@@ -184,6 +194,9 @@ Fnn/
 │   └── mode.sh            # 模式加载、apply 流程、各 CLI 子命令
 ├── platforms/
 │   ├── sm4375.sh          # 骁龙 4 Gen 1 / 红米 Note 12 5G：拓扑、触控候选节点（已真机验证）
+│   ├── sm4450.sh          # 骁龙 4 Gen 2（SM4450）：按公开规格预填（未真机验证）
+│   ├── sm4450-af.sh       # 骁龙 4 Gen 4（SM4450-AF）：按公开规格预填（未真机验证）
+│   ├── sm4635.sh          # 骁龙 4s Gen 2（SM4635）：按公开规格预填（未真机验证）
 │   ├── sm4850.sh          # 骁龙 4 Gen 5（SM4850）：按公开规格预填（未真机验证）
 │   ├── sm6850.sh          # 骁龙 6 Gen 5（SM6850）：按公开规格预填（未真机验证）
 │   └── generic.sh         # 通用兜底：自动按频率分大小核，同样可用
@@ -200,7 +213,7 @@ Fnn/
 ├── tools/
 │   ├── build-magisk.sh    # 打 zip
 │   └── app-labels/AppLabels.java # 应用名 dex 源码（用 d8 编译后替换 bin/app-labels.jar）
-├── tests/run-tests.sh     # 模拟 sysfs 测试（507 项断言）
+├── tests/run-tests.sh     # 模拟 sysfs 测试（517 项断言）
 ├── screenshots/           # WebUI 四页签参考截图（不进 zip）
 └── dist/                  # 打包产物
 ```
@@ -210,7 +223,7 @@ Fnn/
 ### 方式 A：Magisk 刷入（推荐）
 
 1. 手机已 Root 并装好 Magisk / KernelSU / APatch；
-2. 把 `dist/Fnn-v1.1.3.zip` 刷入，重启；
+2. 把 `dist/Fnn-v1.1.4.zip` 刷入，重启；
 3. 开机会自动 `init`（抓基线）+ 进入 `normal` 模式 + 拉起守护进程；
 4. **打开控制面板**：KernelSU / APatch 在模块页点「打开 / 操作」即可进 WebUI；原生 Magisk 没有自带 WebView，
    用 KsuWebUI 或 MMRL 选中本模块打开同一个页面（详见下文「内置 WebUI 控制面板」）；
@@ -547,7 +560,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 ### 加一个新平台
 
 1. 复制 `platforms/generic.sh` 为 `platforms/<id>.sh`（如 `sm8550.sh`）；
-2. 填 `PLATFORM_ID` / `PLATFORM_NAME` / `PLATFORM_MATCH`（匹配 `ro.soc.model` / `ro.board.platform` 等，正则）以及 `TOUCH_NODES`；新平台请按 `sm4850.sh` / `sm6850.sh` 的写法在 `PLATFORM_NAME` 与注释里标明「未真机验证」；
+2. 填 `PLATFORM_ID` / `PLATFORM_NAME` / `PLATFORM_MATCH`（匹配 `ro.soc.model` / `ro.board.platform` 等，正则）以及 `TOUCH_NODES`；新平台请按 `sm4850.sh` / `sm6850.sh` / `sm4450.sh` 的写法在 `PLATFORM_NAME` 与注释里标明「未真机验证」；
 3. 其余不用动：大小核按 `cpuinfo_max_freq` 自动识别（支持 4+4 / 6+2 等任意两集群拓扑），CPU/GPU 频点都按百分比映射，profile 参数与平台无关；
 4. 可先按公开规格预填，但未真机核对前不要写成「已适配」，避免误导。
 
@@ -569,7 +582,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 
 ## 排障
 
-- 先跑 `sched detect`：确认平台识别成 `sm4375`（或新平台 `sm4850` / `sm6850`，会标注未真机验证）、磁盘上能看到的显示模式列表、触控节点命中情况、GPU 频点表、内存情况；
+- 先跑 `sched detect`：确认平台识别成 `sm4375`（或新平台 `sm4450` / `sm4450-af` / `sm4635` / `sm4850` / `sm6850`，会标注未真机验证）、磁盘上能看到的显示模式列表、触控节点命中情况、GPU 频点表、内存情况；
 - 刷新率不生效：看 `detect` 里有没有显示模式列表（有些 ROM 的 `dumpsys SurfaceFlinger` 输出格式不同/被裁剪），
   以及 `settings` 是否被厂商忽略；可以试 `sched refresh 60` 看 SurfaceFlinger 那条有没有生效；缓存了旧列表时删掉 `state/display_modes` 再 `sched detect`；
 - 切了模式 CPU / GPU 没变：现在没有外部管理器委托逻辑，CPU / GPU 一定由本模块直接写；先看 `sched detect` 里节点是否存在、是否可写，再看 `log/sched.log` 里的 `SKIP/WARN`；
@@ -583,7 +596,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 - 跑分模式：默认 600 秒回退；`--no-timeout` 可以关掉这次的回退；
 - 游戏模式线程亲和性没生效 / 想确认落点：`sched detect` 看 `cpuset:` 段（根路径与各组当前 `cpus` 与基线），或看模式摘要里的「线程亲和性」行；`/dev/cpuset` 不存在或节点不可写会记一条 WARN 并跳过，调频不受影响；如果游戏反而更卡，把 `gaming.conf` 的 `CPUSET_TOP_APP` 改成 `"big,little:0-3"` 或 `CPUSET_ENABLED=0` 后重新 `sched mode gaming`；
 - 线程调度没生效 / 想确认绑定：先 `sched thread` 看当前模式、自动参数、大核映射、前台、目标进程、已绑定线程与占用前 5；自动模式下新线程先落小核、大核归属需 2 轮确认，未知线程需连续 3 个高占用窗口（约 3~5 秒）才升共享大核，不是没生效；`sched thread apply` 可立即重采样一轮（需要过了一个采样窗口才有占用增量）；再 `sched detect` 看 `cpuset:` 与线程调度段；也可直接 `taskset -p <pid>` 或 `cat /proc/<pid>/task/*/comm`、`cat /proc/<pid>/task/*/cgroup` 对照；没绑定上常见原因：`/system/bin/taskset` 不存在（`which taskset` 确认）、`/proc` 不可读、当前前台是桌面/系统界面（自动模式不接管）、线程 cgroup 不在 `top-app`（被系统放进了 foreground/background，不会上大核）、`pidof` 不可用且 `/proc` 扫描不到；换绑慢可把 `THREAD_CONFIRM_ROUNDS` 改为 1，动态调参 `THREAD_DYN_WINDOWS` / `THREAD_DYN_WIN_PCT` / `THREAD_DYN_AVG_PCT`，不想自动就设 `THREAD_MODE="rules"`；固定规则模式线程名不一致时注意 Android 线程名限 15 字符会被截断；`sched mode gaming` 后 `top-app` 应是 `0-7`、离开目标/退出后恢复为全核；
-- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.1.3）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
+- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.1.4）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
 
 ## 测试
 
@@ -599,7 +612,7 @@ sh tests/run-tests.sh
 线程级调度（掩码换算 `80` / `40` / `3f` / `ff`、默认 COD 规则在自动模式下固定优先、`sched thread` 输出、`conf/threads.conf` 覆盖与 `Unity*` 通配、无游戏进程不报错、守护进程运行中新建线程自动补绑、切 benchmark / restore / daemon 恢复全核并清理状态、`json` 的 `thread` 对象；自动选核：角色分层（MAIN→80 / RENDER→40 / WORK、UNKNOWN→3f）、WORK 高占用不升、UNKNOWN 连续 3 窗动态升共享大核 `c0` 与 2 轮确认、降级冷却与 3s 限流、新线程立即落小核、切桌面恢复全核并清理状态 / 采样 / pending、桌面不作为目标、`THREAD_MODE=rules` 兼容旧固定规则、`THREAD_RULES_FILE=none` 纯自动、自动 JSON 的 `mode` / `target`；审查补丁：top-app cgroup 门控（background / 多行 / `/top-app2` / `oom_score_adj` 兜底）、短命与瞬发不升、comm 变化重置窗口、同进程 tid 复用不继承计数、规则优先、旧 6 字段 active / 旧 4 字段 sample 兼容、`sched thread` 采样展示不串字段、daemon 1s 轮询静态检查）、
 守护进程的外部切模式、跑分超时回退（含切回 normal 后 vm 还原）、
 应用独立模式（规则校验/列表、`app scan` 扫描用户应用 / 缓存复用 / `--force` 重扫、扫描后默认补齐普通规则、应用名缓存与无重复抓取、`app del` 对用户应用重置普通、`app clear` 重置为普通、进入映射 App 自动切模式、离开恢复、手动切全局模式后暂停接管 / 回普通应用不被切回 / 改规则与 `app on` 恢复接管、`app off/on` 开关、`app fg`、`--no-lock` 不写锁定）、
-`sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、`thread` 对象（启用 / 模式 / 规则文件 / 规则数 / 应用 / 已绑定数 / 目标包名 / 未启用状态）、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）。当前 **507 项断言**全部通过（Linux 的 `dash`）。
+`sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、`thread` 对象（启用 / 模式 / 规则文件 / 规则数 / 应用 / 已绑定数 / 目标包名 / 未启用状态）、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）。当前 **517 项断言**全部通过（Linux 的 `dash`）。
 
 页面另做过端到端交互验证：本地起 `http.server` 注入模拟 `window.ksu`（把 `exec` 转给 `sh -c` 执行真实 `sched`），
 用 Playwright 依次点过四个页签的交互（四按钮模式切换、点击游戏发出 `mode gaming` 且描述出现「线程亲和性：前台重负载 大核、前台 小核 0-3、后台 小核 4-5」、状态页显示当前线程亲和性行、点省电发出 `mode powersave`、应用页自动扫描用户应用并显示中文应用名、行内与添加下拉均含普通/省电/游戏/跑分、改模式、全部重置为普通二次确认、刷新率/触控开关与档位、恢复基线二次确认、轮询刷新），无控制台报错。
@@ -619,6 +632,6 @@ sh tests/run-tests.sh
 ## 开源协议与声明
 
 - **许可证**：MIT，见 [LICENSE](LICENSE)，Copyright (c) 2026 hao553。
-- **支持范围**：已真机验证 **高通骁龙 4 Gen 1（SM4375 / 4g1）**；按公开规格预适配 **骁龙 4 Gen 5（SM4850）** 与 **骁龙 6 Gen 5（SM6850）**（**未真机验证**，表现未知，出问题请反馈，联系邮箱 861741279@qq.com）；其他骁龙 4 系 / 6 系机型尚未适配，联发科、Mali、麒麟等其他平台不支持，均不保证可用，请勿在其他机型上刷入。
+- **支持范围**：已真机验证 **高通骁龙 4 Gen 1（SM4375 / 4g1）**；按公开规格预适配 **骁龙 4 Gen 2（SM4450）**、**4s Gen 2（SM4635）**、**4 Gen 4（SM4450-AF）**、**4 Gen 5（SM4850）** 与 **骁龙 6 Gen 5（SM6850）**（**未真机验证**，表现未知，出问题请反馈，联系邮箱 861741279@qq.com）；4 系正式带 Gen 的型号已全部覆盖（无官方 4 Gen 3）。其他骁龙 4 系 / 6 系机型尚未适配，联发科、Mali、麒麟等其他平台不支持，均不保证可用，请勿在其他机型上刷入。
 - **AI 辅助声明**：本项目部分代码与文档由 AI 工具辅助生成，需求、参数、测试与真机验证由作者完成与审阅。
 - **免责声明**：本项目会修改 CPU/GPU 频率、刷新率、触控、内存 vm 与线程亲和性等系统参数，需要 root 权限。刷机与使用风险由使用者自行承担；使用前请备份，并确认了解如何通过 `sched restore` 或卸载模块恢复基线。请勿将本模块与其他性能调度模块（fas-rs / Uperf / Scene 的 CPU 调度等）同时启用。

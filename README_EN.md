@@ -10,11 +10,11 @@ A performance scheduling module written in pure `sh`: **four modes** (normal / p
 
 CPU / GPU / display / touch / memory are all written directly to device nodes by this module. It does not detect, delegate to, or modify external schedulers such as fas-rs / Uperf / Scene.
 
-> **Supported hardware**: **Snapdragon 4 Gen 1 (SM4375, "4g1") is verified on real hardware**. **Snapdragon 4 Gen 5 (SM4850)** and **Snapdragon 6 Gen 5 (SM6850)** are pre-adapted from public specifications and are **NOT verified on real devices** — actual behavior is unknown. Run `sched detect` first and use them at your own risk. Other Snapdragon 4-series / 6-series SoCs are not adapted yet. Do not flash on unknown devices.
+> **Supported hardware**: **Snapdragon 4 Gen 1 (SM4375, "4g1") is verified on real hardware**. All official Gen-branded Snapdragon 4-series models are now covered — **Snapdragon 4 Gen 2 (SM4450)**, **4s Gen 2 (SM4635)**, **4 Gen 4 (SM4450-AF)** and **4 Gen 5 (SM4850)** — plus **Snapdragon 6 Gen 5 (SM6850)**. All of these are pre-adapted from public specifications and are **NOT verified on real devices** — actual behavior is unknown. Run `sched detect` first and use them at your own risk. Qualcomm never officially released a 4 Gen 3. Other Snapdragon 4-series / 6-series SoCs are not adapted yet. Do not flash on unknown devices.
 
-The project targets **Snapdragon 4-series / 6-series (Adreno GPU + kgsl driver)**. The first adapted and hardware-verified SoC is **Snapdragon 4 Gen 1 (SM4375)**. Platform descriptions now also include **4 Gen 5 (SM4850)** and **6 Gen 5 (SM6850)** (unverified). Each SoC lives in its own platform file; adding a new one only requires copying a file.
+The project targets **Snapdragon 4-series / 6-series (Adreno GPU + kgsl driver)**. The first adapted and hardware-verified SoC is **Snapdragon 4 Gen 1 (SM4375)**. Platform descriptions now also include **4 Gen 2 (SM4450)**, **4s Gen 2 (SM4635)**, **4 Gen 4 (SM4450-AF)**, **4 Gen 5 (SM4850)** and **6 Gen 5 (SM6850)** (unverified). Each SoC lives in its own platform file; adding a new one only requires copying a file.
 
-> Current version **v1.1.3**. The logic passes **507 assertions** on a simulated sysfs (`tests/run-tests.sh`). The WebUI was end-to-end tested on v1.0.x; version v1.1.0's update check was verified with a headless browser for all states (new release / up to date / dev version ahead / offline error / fallback source). Inline script syntax and JSON field consistency were also checked (a full E2E rerun has not been done since).
+> Current version **v1.1.4**. The logic passes **517 assertions** on a simulated sysfs (`tests/run-tests.sh`). The WebUI was end-to-end tested on v1.0.x; version v1.1.0's update check was verified with a headless browser for all states (new release / up to date / dev version ahead / offline error / fallback source). Inline script syntax and JSON field consistency were also checked (a full E2E rerun has not been done since).
 >
 > It has been tested on the author's real device (see below); first-time users should read the Troubleshooting section.
 
@@ -33,9 +33,19 @@ The project targets **Snapdragon 4-series / 6-series (Adreno GPU + kgsl driver)*
 
 - **Next focus: screen (refresh rate + touch sampling rate)** — switching stability, whether touch sampling actually takes effect, and more device node candidates.
 - A fas-rs-like load / frame-rate driven dynamic frequency scheduler (auto CPU/GPU mode) is still an idea.
-- Continue adding Snapdragon 4/6-series platform files; GPU frequencies, cpuset cores and memory size are auto-detected where possible.
+- All official Gen-branded Snapdragon 4-series models are covered (only 4 Gen 1 is hardware-verified). Continue adding other 4/6-series platform files and wait for real-device feedback on pre-adapted platforms; GPU frequencies, cpuset cores and memory size are auto-detected where possible.
 
 ## Changelog
+
+### v1.1.4
+
+- **All official Gen-branded Snapdragon 4-series models adapted (public-spec pre-fill, NOT verified on real devices)**:
+  - New `platforms/sm4450.sh`: Snapdragon 4 Gen 2 (SM4450), 2×A78 2.2GHz + 6×A55 2.0GHz, Adreno 613, FHD+ 120Hz; matches `sm4450` / `sd4gen2` / `4 gen 2` / `4gen2`;
+  - New `platforms/sm4450-af.sh`: Snapdragon 4 Gen 4 (SM4450-AF), 2×A78 2.3GHz + 6×A55 2.0GHz, Adreno 613, FHD+ 120Hz; matches `sm4450-af` / `sd4gen4` / `4 gen 4` / `accelerated edition`, and is not misdetected as 4 Gen 2;
+  - New `platforms/sm4635.sh`: Snapdragon 4s Gen 2 (SM4635), 2×A78 2.0GHz + 6×A55 1.8GHz, FHD+ 90Hz, codename `pitti`; matches `sm4635` / `4s gen 2` / `pitti`;
+  - Together with 4 Gen 1 (SM4375, hardware-verified) and 4 Gen 5 (SM4850), this covers every official Gen-branded Snapdragon 4-series model (Qualcomm never released a 4 Gen 3);
+  - New platforms are marked "unverified"; touch node candidates are pre-filled from common Qualcomm paths, frequency tables and thermal policies are unknown — run `sched detect` first;
+- Version **v1.1.4 / versionCode 22**; regression tests extended to **517 assertions** (SM4450 / SM4450-AF / SM4635 / `pitti` detection and no-misdetection checks).
 
 ### v1.1.3
 
@@ -98,6 +108,9 @@ Fnn/
 ├── lib/                   # common, cpu, gpu, display, touch, mem, cpuset, threads, app, web, web.awk, mode
 ├── platforms/
 │   ├── sm4375.sh          # Snapdragon 4 Gen 1 / Redmi Note 12 5G (verified on hardware)
+│   ├── sm4450.sh          # Snapdragon 4 Gen 2 (SM4450) — unverified
+│   ├── sm4450-af.sh       # Snapdragon 4 Gen 4 (SM4450-AF) — unverified
+│   ├── sm4635.sh          # Snapdragon 4s Gen 2 (SM4635) — unverified
 │   ├── sm4850.sh          # Snapdragon 4 Gen 5 (SM4850) — unverified
 │   ├── sm6850.sh          # Snapdragon 6 Gen 5 (SM6850) — unverified
 │   └── generic.sh         # Generic fallback (auto splits big/little by frequency)
@@ -111,7 +124,7 @@ Fnn/
 ├── magisk/                # module.prop / customize.sh / service.sh / uninstall.sh
 │   └── webroot/index.html # Built-in WebUI (single file, no external dependencies)
 ├── tools/                 # build-magisk.sh + AppLabels.java source
-├── tests/run-tests.sh     # Simulated sysfs tests (507 assertions)
+├── tests/run-tests.sh     # Simulated sysfs tests (517 assertions)
 ├── screenshots/           # Reference WebUI screenshots (not in the zip)
 └── dist/                  # Release packages
 ```
@@ -121,7 +134,7 @@ Fnn/
 ### Option A: flash via Magisk (recommended)
 
 1. Root the phone with Magisk / KernelSU / APatch;
-2. Flash `dist/Fnn-v1.1.3.zip` and reboot;
+2. Flash `dist/Fnn-v1.1.4.zip` and reboot;
 3. On boot the module initializes automatically (captures baseline), enters `normal` mode and starts the daemon;
 4. **Open the control panel**: in KernelSU / APatch, tap "Open" on the module page; for stock Magisk use a WebUI host such as KsuWebUI or MMRL and select this module (see "Built-in WebUI" below);
 5. Or use the terminal (`su` required):
@@ -382,7 +395,7 @@ Screenshots: `screenshots/webui-{perf,display,apps,status}.png` (reference only,
 ### Adding a new platform
 
 1. Copy `platforms/generic.sh` to `platforms/<id>.sh`;
-2. Fill `PLATFORM_ID`, `PLATFORM_NAME`, `PLATFORM_MATCH` (regex against `ro.soc.model`, `ro.board.platform`, etc.) and `TOUCH_NODES`; mark "unverified" in `PLATFORM_NAME` and comments like `sm4850.sh` / `sm6850.sh` if not tested on hardware;
+2. Fill `PLATFORM_ID`, `PLATFORM_NAME`, `PLATFORM_MATCH` (regex against `ro.soc.model`, `ro.board.platform`, etc.) and `TOUCH_NODES`; mark "unverified" in `PLATFORM_NAME` and comments like `sm4850.sh` / `sm6850.sh` / `sm4450.sh` if not tested on hardware;
 3. Nothing else is needed: little/big cores are detected from `cpuinfo_max_freq` (any two-cluster topology), CPU/GPU frequencies use percentages, profiles are platform-independent;
 4. Do not claim "supported" before real-device verification.
 
@@ -400,7 +413,7 @@ State files live in `$SCHED_HOME/state/`: `mode_target`, `mode_applied`, `refres
 
 ## Troubleshooting
 
-- Run `sched detect` first: check platform (`sm4375`, or `sm4850` / `sm6850` marked unverified), display modes, touch node hits, GPU frequency table and memory info;
+- Run `sched detect` first: check platform (`sm4375`, or `sm4450` / `sm4450-af` / `sm4635` / `sm4850` / `sm6850` marked unverified), display modes, touch node hits, GPU frequency table and memory info;
 - **Refresh rate not taking effect**: check whether `detect` lists display modes (some ROMs crop or change `dumpsys SurfaceFlinger` output) and whether the vendor ignores `settings`; try `sched refresh 60`; remove `state/display_modes` and rerun `sched detect` if the cache is stale;
 - **CPU/GPU unchanged after switching modes**: check node existence/writability in `sched detect` and `SKIP/WARN` lines in `log/sched.log`;
 - **Touch nodes not hit**: `sched detect` marks `[none]`; add your device node in `platform.local.sh` as shown above;
@@ -408,7 +421,7 @@ State files live in `$SCHED_HOME/state/`: `mode_target`, `mode_applied`, `refres
 - **Restore everything**: `sched restore`; disable layers with `sched refresh off` / `sched touch off` or `REFRESH_ENABLED=0` / `TOUCH_ENABLED=0`;
 - **Per-app auto mode not working**: check `sched app list` (foreground package recognition, rule format, switch state); if it says automatic takeover is paused due to a manual global mode, change any rule or run `sched app on`;
 - **Thread scheduling**: check `sched thread` (mode, auto parameters, big-core mapping, foreground, target, bound threads, top 5 loads). In auto mode new threads start on little cores, big-core changes need 2 confirmations, and unknown threads need 3 consecutive high-load windows; use `sched thread apply` for a manual cycle. Common causes: missing `/system/bin/taskset`, unreadable `/proc`, foreground is launcher/SystemUI, or thread cgroup not in `top-app`;
-- **WebUI sluggish**: confirm the version is current (`v1.1.3`); a single `sched json` is about 0.03s. If it is slow, check whether `state/display_modes` is missing (triggering `dumpsys`) and run `sched detect` once.
+- **WebUI sluggish**: confirm the version is current (`v1.1.4`); a single `sched json` is about 0.03s. If it is slow, check whether `state/display_modes` is missing (triggering `dumpsys`) and run `sched detect` once.
 
 ## Tests
 
@@ -416,7 +429,7 @@ State files live in `$SCHED_HOME/state/`: `mode_target`, `mode_applied`, `refres
 sh tests/run-tests.sh
 ```
 
-The test suite builds a fake sysfs tree (two CPU clusters, kgsl GPU, touch nodes, 8GB meminfo / 3GB zram / six vm nodes) and mocks `getprop` / `settings` / `service` / `dumpsys` / `pm` / `pidof` / `taskset`, then runs the real scripts. It covers mode parameters, GPU matching, refresh/touch layers, memory vm, restore, built-in scheduling, cpuset groups, fixed and automatic thread scheduling (role tiering, top-app cgroup gate, dynamic promotion/demotion, cooldown, confirmation, tid reuse, legacy state formats), daemon behavior, per-app modes, `sched json` and read-only behavior. Current result: **507 assertions pass** (Linux `dash`).
+The test suite builds a fake sysfs tree (two CPU clusters, kgsl GPU, touch nodes, 8GB meminfo / 3GB zram / six vm nodes) and mocks `getprop` / `settings` / `service` / `dumpsys` / `pm` / `pidof` / `taskset`, then runs the real scripts. It covers mode parameters, GPU matching, refresh/touch layers, memory vm, restore, built-in scheduling, cpuset groups, fixed and automatic thread scheduling (role tiering, top-app cgroup gate, dynamic promotion/demotion, cooldown, confirmation, tid reuse, legacy state formats), daemon behavior, per-app modes, `sched json` and read-only behavior. Current result: **517 assertions pass** (Linux `dash`).
 
 The WebUI previously had an end-to-end Playwright run against a local `http.server` injecting a mock `window.ksu`; that harness is not part of the repository. The v1.1.0 update check was additionally verified in a headless browser with route mocking across all five states.
 
@@ -434,7 +447,7 @@ The WebUI previously had an end-to-end Playwright run against a local `http.serv
 ## License & statements
 
 - **License**: MIT, see [LICENSE](LICENSE), Copyright (c) 2026 hao553.
-- **Support scope**: **Qualcomm Snapdragon 4 Gen 1 (SM4375 / 4g1)** is verified on real hardware. **Snapdragon 4 Gen 5 (SM4850)** and **Snapdragon 6 Gen 5 (SM6850)** are pre-adapted from public specifications (**NOT verified on real devices**; behavior unknown). Other Snapdragon 4/6-series devices are not adapted; MediaTek, Mali, Kirin and other platforms are unsupported. Do not flash on unlisted devices.
+- **Support scope**: **Qualcomm Snapdragon 4 Gen 1 (SM4375 / 4g1)** is verified on real hardware. **Snapdragon 4 Gen 2 (SM4450)**, **4s Gen 2 (SM4635)**, **4 Gen 4 (SM4450-AF)**, **4 Gen 5 (SM4850)** and **Snapdragon 6 Gen 5 (SM6850)** are pre-adapted from public specifications (**NOT verified on real devices**; behavior unknown). All official Gen-branded Snapdragon 4-series models are covered (there is no official 4 Gen 3). Other Snapdragon 4/6-series devices are not adapted; MediaTek, Mali, Kirin and other platforms are unsupported. Do not flash on unlisted devices.
 - **Feedback**: for testing, new-device adaptation, or bug reports, contact **861741279@qq.com**.
 - **AI assistance statement**: part of the code and documentation was generated with AI tools; requirements, parameters, tests and real-device verification were completed and reviewed by the author.
 - **Disclaimer**: this module modifies CPU/GPU frequencies, refresh rate, touch sampling, memory vm parameters and thread affinity, and requires root. You assume all risks of flashing and use; back up first and make sure you know how to run `sched restore` or uninstall the module. Do not enable it together with other performance schedulers (fas-rs / Uperf / Scene CPU scheduling, etc.).

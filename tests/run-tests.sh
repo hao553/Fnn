@@ -1324,8 +1324,26 @@ check_not_contains "无 cpuset: 摘要不出现线程亲和性行" "线程亲和
 run mode normal
 mv "$SCHED_DEV_ROOT/cpuset.bak" "$SCHED_DEV_ROOT/cpuset"
 
-# ---- 13b. 新平台识别（SM4850 / SM6850，未真机验证）----
+# ---- 13b. 新平台识别（骁龙 4 系 4 Gen 2 / 4s Gen 2 / 4 Gen 4 / 4 Gen 5 与 6 Gen 5，未真机验证）----
 cp "$SCHED_SYS_ROOT/devices/soc0/machine" "$TMP/machine.bak"
+printf 'Qualcomm Technologies, Inc. SM4450\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "detect 识别平台 sm4450" "平台: sm4450 - " "$OUT"
+check_contains "sm4450 对应骁龙 4 Gen 2" "Snapdragon 4 Gen 2" "$OUT"
+check_contains "sm4450 标注未真机验证" "未真机验证" "$OUT"
+printf 'Qualcomm Technologies, Inc. SM4450-AF\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "detect 识别平台 sm4450-af" "平台: sm4450-af - " "$OUT"
+check_contains "sm4450-af 对应骁龙 4 Gen 4" "Snapdragon 4 Gen 4" "$OUT"
+check_not_contains "sm4450-af 不误判为 sm4450" "平台: sm4450 - " "$OUT"
+printf 'Qualcomm Technologies, Inc. Snapdragon 4s Gen 2\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "detect 识别骁龙 4s Gen 2" "平台: sm4635 - " "$OUT"
+check_contains "sm4635 对应骁龙 4s Gen 2" "Snapdragon 4s Gen 2" "$OUT"
+printf 'Qualcomm Technologies, Inc. Unknown\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN MOCK_BOARD_PLATFORM=pitti sh "$SCHED" detect 2>&1)
+check_contains "detect 按代号 pitti 识别 sm4635" "平台: sm4635 - " "$OUT"
+check_contains "骁龙 4s Gen 2 标注未真机验证" "未真机验证" "$OUT"
 printf 'Qualcomm Technologies, Inc. SM4850\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
 OUT=$(MOCK_SOC_MODEL=SM4850 sh "$SCHED" detect 2>&1)
 check_contains "detect 识别平台 sm4850" "sm4850" "$OUT"
@@ -1376,9 +1394,9 @@ check_contains "README_EN 含项目名" 'Fnn' "$(cat "$_en" 2>/dev/null)"
 check_contains "README_EN 含中文 README 链接" '[README.md](README.md)' "$(cat "$_en" 2>/dev/null)"
 check_contains "README 含英文版链接" '[English](README_EN.md)' "$(cat "$ROOT/README.md")"
 check_contains "README_EN 含反馈邮箱" '861741279@qq.com' "$(cat "$_en" 2>/dev/null)"
-check_contains "README_EN 版本 v1.1.3" 'v1.1.3' "$(cat "$_en" 2>/dev/null)"
-check_contains "module.prop 版本 v1.1.3" 'version=v1.1.3' "$_prop"
-check_contains "module.prop versionCode 21" 'versionCode=21' "$_prop"
+check_contains "README_EN 版本 v1.1.4" 'v1.1.4' "$(cat "$_en" 2>/dev/null)"
+check_contains "module.prop 版本 v1.1.4" 'version=v1.1.4' "$_prop"
+check_contains "module.prop versionCode 22" 'versionCode=22' "$_prop"
 
 echo
 echo "==== 测试结果: PASS=$PASS FAIL=$FAIL ===="

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Fnn（前身 perf-sched）—— 安卓用户态调度模块（已真机验证 SM4375；预适配 SM4850 / SM6850，未真机验证）
+# Fnn（前身 perf-sched）—— 安卓用户态调度模块（已真机验证 SM4375；预适配骁龙 4 系 4 Gen 2 / 4s Gen 2 / 4 Gen 4 / 4 Gen 5 与 6 Gen 5，未真机验证）
 # 三模式：normal（普通）/ gaming（游戏）/ benchmark（跑分）+ 刷新率 / 触控采样率调整
 # 纯内置调度：不依赖也不委托 fas-rs / Uperf / Scene 等外部模块。
 #
@@ -23,7 +23,7 @@ export SCHED_ROOT
 
 usage() {
   cat <<'EOF'
-Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系，已真机验证 SM4375；预适配 SM4850 / SM6850，未真机验证）
+Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系，已真机验证 SM4375；预适配 4 Gen 2 / 4s Gen 2 / 4 Gen 4 / 4 Gen 5 与 6 Gen 5，未真机验证）
 纯内置调度：CPU / GPU / 显示 / 触控 / 内存全部由本模块直接写入设备节点，不依赖 fas-rs / Uperf / Scene。
 
 用法: sched <命令> [参数]
