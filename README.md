@@ -1,5 +1,7 @@
 # Fnn —— 安卓用户态性能调度模块
 
+> 简体中文 | [English](README_EN.md)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 > **模块 id 仍为 `perf-sched`**（数据目录 `/data/adb/perf-sched`、模块目录 `/data/adb/modules/perf-sched`），旧版 `perf-sched` 可直接覆盖升级，无需卸载；`Fnn` 是 1.0 起的正式名称。
@@ -10,7 +12,7 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 
 项目长期面向**骁龙 4 系 / 6 系（Adreno GPU + kgsl 驱动）**，首个适配并真机验证的是**骁龙 4 Gen 1（SM4375）**，现已预置 **4 Gen 5（SM4850）** 与 **6 Gen 5（SM6850）** 的平台描述（未真机验证）；平台描述独立成文件，后续加新 SoC 只需要复制一个文件。
 
-> 当前版本 **v1.1.2**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **502 项断言**（`tests/run-tests.sh`）；页面在 v1.0.x 做过端到端交互验证，v1.1.0 的版本更新检查已用无头浏览器验证全部状态（发现新版 / 已是最新 / 开发版领先 / 断网报错 / 备用源兜底），并做了内联脚本语法与 JSON 字段一致性检查（尚未重新跑完整 E2E），
+> 当前版本 **v1.1.3**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **507 项断言**（`tests/run-tests.sh`）；页面在 v1.0.x 做过端到端交互验证，v1.1.0 的版本更新检查已用无头浏览器验证全部状态（发现新版 / 已是最新 / 开发版领先 / 断网报错 / 备用源兜底），并做了内联脚本语法与 JSON 字段一致性检查（尚未重新跑完整 E2E），
 > 还没有在真机上验证过——第一次上真机请先看「排障」一节。
 
 **适配 / 测试机型：红米 Note 12 5G（Redmi Note 12 5G）**
@@ -28,6 +30,12 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 
 - **线程自动选核已落地（v1.1.0）**；**下一阶段重点是屏幕专项：刷新率与触控采样率**（切换稳定性、实际生效率、更多机型节点适配）；类 fas-rs 的按负载 / 帧率动态调频仍在构思，未动工。
 - 继续补充骁龙 4 系 / 6 系其他 SoC 的平台文件；GPU 频点、cpuset 核数与内存容量会先做自适应，减少逐机型写死。
+
+## v1.1.3 更新摘要
+
+- **新增英文文档**：仓库根目录新增 `README_EN.md`（完整英文说明），中英文 README 顶部互相提供语言切换链接，英文 README 也会随模块打包进 zip；
+- 版本号 **v1.1.3 / versionCode 21**（文档与发布整理版本，无功能改动）；
+- 回归测试扩到 **507 项断言**（新增英文 README 存在、语言切换链接、反馈邮箱、版本静态检查）。
 
 ## v1.1.2 更新摘要
 
@@ -156,6 +164,7 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 ```
 Fnn/
 ├── LICENSE                # MIT 许可证
+├── README_EN.md           # 英文 README（English documentation）
 ├── .gitignore             # 忽略 dist/ 与本地文件
 ├── .github/workflows/tests.yml  # CI：推送 / PR 时跑回归测试
 ├── sched                  # 主入口（CLI）
@@ -191,7 +200,7 @@ Fnn/
 ├── tools/
 │   ├── build-magisk.sh    # 打 zip
 │   └── app-labels/AppLabels.java # 应用名 dex 源码（用 d8 编译后替换 bin/app-labels.jar）
-├── tests/run-tests.sh     # 模拟 sysfs 测试（502 项断言）
+├── tests/run-tests.sh     # 模拟 sysfs 测试（507 项断言）
 ├── screenshots/           # WebUI 四页签参考截图（不进 zip）
 └── dist/                  # 打包产物
 ```
@@ -201,7 +210,7 @@ Fnn/
 ### 方式 A：Magisk 刷入（推荐）
 
 1. 手机已 Root 并装好 Magisk / KernelSU / APatch；
-2. 把 `dist/Fnn-v1.1.2.zip` 刷入，重启；
+2. 把 `dist/Fnn-v1.1.3.zip` 刷入，重启；
 3. 开机会自动 `init`（抓基线）+ 进入 `normal` 模式 + 拉起守护进程；
 4. **打开控制面板**：KernelSU / APatch 在模块页点「打开 / 操作」即可进 WebUI；原生 Magisk 没有自带 WebView，
    用 KsuWebUI 或 MMRL 选中本模块打开同一个页面（详见下文「内置 WebUI 控制面板」）；
@@ -574,7 +583,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 - 跑分模式：默认 600 秒回退；`--no-timeout` 可以关掉这次的回退；
 - 游戏模式线程亲和性没生效 / 想确认落点：`sched detect` 看 `cpuset:` 段（根路径与各组当前 `cpus` 与基线），或看模式摘要里的「线程亲和性」行；`/dev/cpuset` 不存在或节点不可写会记一条 WARN 并跳过，调频不受影响；如果游戏反而更卡，把 `gaming.conf` 的 `CPUSET_TOP_APP` 改成 `"big,little:0-3"` 或 `CPUSET_ENABLED=0` 后重新 `sched mode gaming`；
 - 线程调度没生效 / 想确认绑定：先 `sched thread` 看当前模式、自动参数、大核映射、前台、目标进程、已绑定线程与占用前 5；自动模式下新线程先落小核、大核归属需 2 轮确认，未知线程需连续 3 个高占用窗口（约 3~5 秒）才升共享大核，不是没生效；`sched thread apply` 可立即重采样一轮（需要过了一个采样窗口才有占用增量）；再 `sched detect` 看 `cpuset:` 与线程调度段；也可直接 `taskset -p <pid>` 或 `cat /proc/<pid>/task/*/comm`、`cat /proc/<pid>/task/*/cgroup` 对照；没绑定上常见原因：`/system/bin/taskset` 不存在（`which taskset` 确认）、`/proc` 不可读、当前前台是桌面/系统界面（自动模式不接管）、线程 cgroup 不在 `top-app`（被系统放进了 foreground/background，不会上大核）、`pidof` 不可用且 `/proc` 扫描不到；换绑慢可把 `THREAD_CONFIRM_ROUNDS` 改为 1，动态调参 `THREAD_DYN_WINDOWS` / `THREAD_DYN_WIN_PCT` / `THREAD_DYN_AVG_PCT`，不想自动就设 `THREAD_MODE="rules"`；固定规则模式线程名不一致时注意 Android 线程名限 15 字符会被截断；`sched mode gaming` 后 `top-app` 应是 `0-7`、离开目标/退出后恢复为全核；
-- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.1.2）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
+- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.1.3）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
 
 ## 测试
 
@@ -590,7 +599,7 @@ sh tests/run-tests.sh
 线程级调度（掩码换算 `80` / `40` / `3f` / `ff`、默认 COD 规则在自动模式下固定优先、`sched thread` 输出、`conf/threads.conf` 覆盖与 `Unity*` 通配、无游戏进程不报错、守护进程运行中新建线程自动补绑、切 benchmark / restore / daemon 恢复全核并清理状态、`json` 的 `thread` 对象；自动选核：角色分层（MAIN→80 / RENDER→40 / WORK、UNKNOWN→3f）、WORK 高占用不升、UNKNOWN 连续 3 窗动态升共享大核 `c0` 与 2 轮确认、降级冷却与 3s 限流、新线程立即落小核、切桌面恢复全核并清理状态 / 采样 / pending、桌面不作为目标、`THREAD_MODE=rules` 兼容旧固定规则、`THREAD_RULES_FILE=none` 纯自动、自动 JSON 的 `mode` / `target`；审查补丁：top-app cgroup 门控（background / 多行 / `/top-app2` / `oom_score_adj` 兜底）、短命与瞬发不升、comm 变化重置窗口、同进程 tid 复用不继承计数、规则优先、旧 6 字段 active / 旧 4 字段 sample 兼容、`sched thread` 采样展示不串字段、daemon 1s 轮询静态检查）、
 守护进程的外部切模式、跑分超时回退（含切回 normal 后 vm 还原）、
 应用独立模式（规则校验/列表、`app scan` 扫描用户应用 / 缓存复用 / `--force` 重扫、扫描后默认补齐普通规则、应用名缓存与无重复抓取、`app del` 对用户应用重置普通、`app clear` 重置为普通、进入映射 App 自动切模式、离开恢复、手动切全局模式后暂停接管 / 回普通应用不被切回 / 改规则与 `app on` 恢复接管、`app off/on` 开关、`app fg`、`--no-lock` 不写锁定）、
-`sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、`thread` 对象（启用 / 模式 / 规则文件 / 规则数 / 应用 / 已绑定数 / 目标包名 / 未启用状态）、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）。当前 **502 项断言**全部通过（Linux 的 `dash`）。
+`sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、`thread` 对象（启用 / 模式 / 规则文件 / 规则数 / 应用 / 已绑定数 / 目标包名 / 未启用状态）、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）。当前 **507 项断言**全部通过（Linux 的 `dash`）。
 
 页面另做过端到端交互验证：本地起 `http.server` 注入模拟 `window.ksu`（把 `exec` 转给 `sh -c` 执行真实 `sched`），
 用 Playwright 依次点过四个页签的交互（四按钮模式切换、点击游戏发出 `mode gaming` 且描述出现「线程亲和性：前台重负载 大核、前台 小核 0-3、后台 小核 4-5」、状态页显示当前线程亲和性行、点省电发出 `mode powersave`、应用页自动扫描用户应用并显示中文应用名、行内与添加下拉均含普通/省电/游戏/跑分、改模式、全部重置为普通二次确认、刷新率/触控开关与档位、恢复基线二次确认、轮询刷新），无控制台报错。

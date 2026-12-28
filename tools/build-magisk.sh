@@ -12,7 +12,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$ROOT/dist" "$STAGE"
 
 cd "$ROOT"
-cp -r sched daemon.sh lib platforms profiles bin README.md LICENSE "$STAGE/"
+cp -r sched daemon.sh lib platforms profiles bin README.md README_EN.md LICENSE "$STAGE/"
 cp magisk/module.prop magisk/customize.sh magisk/service.sh magisk/uninstall.sh "$STAGE/"
 # 模块内置 WebUI（KernelSU / APatch 会在模块页自动显示入口）
 cp -r magisk/webroot "$STAGE/webroot"

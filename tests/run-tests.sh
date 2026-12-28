@@ -1368,8 +1368,17 @@ check_not_contains "WebUI 已移除本次操作卡片" 'id="ops"' "$_web"
 check_not_contains "WebUI 已移除内置调度说明卡片" "内置调度" "$_web"
 check_contains "WebUI 含反馈邮箱" '861741279@qq.com' "$_web"
 _prop=$(cat "$ROOT/magisk/module.prop")
-check_contains "module.prop 版本 v1.1.2" 'version=v1.1.2' "$_prop"
-check_contains "module.prop versionCode 20" 'versionCode=20' "$_prop"
+
+# ---- 16. v1.1.3 英文文档与版本静态检查 ----
+_en="$ROOT/README_EN.md"
+[ -f "$_en" ] || { echo "FAIL README_EN.md 存在"; FAIL=$((FAIL+1)); }
+check_contains "README_EN 含项目名" 'Fnn' "$(cat "$_en" 2>/dev/null)"
+check_contains "README_EN 含中文 README 链接" '[README.md](README.md)' "$(cat "$_en" 2>/dev/null)"
+check_contains "README 含英文版链接" '[English](README_EN.md)' "$(cat "$ROOT/README.md")"
+check_contains "README_EN 含反馈邮箱" '861741279@qq.com' "$(cat "$_en" 2>/dev/null)"
+check_contains "README_EN 版本 v1.1.3" 'v1.1.3' "$(cat "$_en" 2>/dev/null)"
+check_contains "module.prop 版本 v1.1.3" 'version=v1.1.3' "$_prop"
+check_contains "module.prop versionCode 21" 'versionCode=21' "$_prop"
 
 echo
 echo "==== 测试结果: PASS=$PASS FAIL=$FAIL ===="
