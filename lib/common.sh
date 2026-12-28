@@ -9,7 +9,7 @@
 #   SCHED_SDCARD        外置存储根（默认 /sdcard）
 #   SCHED_MODULES_DIR   Magisk 模块目录（默认 /data/adb/modules）
 
-SCHED_VERSION="1.0.3"
+SCHED_VERSION="1.1.0"
 
 SCHED_HOME="${SCHED_HOME:-/data/adb/perf-sched}"
 SCHED_SYS="${SCHED_SYS_ROOT:-/sys}"
@@ -19,7 +19,7 @@ SCHED_SDCARD="${SCHED_SDCARD:-/sdcard}"
 SCHED_MODULES="${SCHED_MODULES_DIR:-/data/adb/modules}"
 SCHED_ROOT="${SCHED_ROOT:-$(cd "$(dirname "$0")" 2>/dev/null && pwd)}"
 PLAT_DIR="$SCHED_ROOT/platforms"
-PROFILE_DIR="$SCHED_ROOT/profiles"
+PROFILE_DIR="${SCHED_PROFILE_DIR:-$SCHED_ROOT/profiles}"
 
 STATE_DIR="$SCHED_HOME/state"
 LOG_DIR="$SCHED_HOME/log"
@@ -36,8 +36,11 @@ STATE_GUARD_TMP="$STATE_DIR/guard.spec.tmp"
 STATE_BENCH_DEADLINE="$STATE_DIR/benchmark_deadline"
 STATE_SUMMARY="$STATE_DIR/summary.txt"
 STATE_DAEMON_PID="$STATE_DIR/daemon.pid"
-STATE_THREAD_ACTIVE="$STATE_DIR/thread_active"   # 内容为当前生效的线程规则文件路径
+STATE_THREAD_ACTIVE="$STATE_DIR/thread_active"   # 生效配置：auto|规则|名额|门槛|确认|保护|动态窗口... 或 rules|规则文件
 STATE_THREAD_APPLIED="$STATE_DIR/thread_applied" # 每行 tid|mask|comm（已绑定的线程）
+STATE_THREAD_SAMPLE="$STATE_DIR/thread_sample"   # 自动选核采样：首行 total|target|ts，随后 tid|ticks|smooth|comm|role|up|usum|dn|lchg
+STATE_THREAD_PENDING="$STATE_DIR/thread_pending" # 待确认的大核归属：轮数|tid:mask,...
+STATE_THREAD_FG="$STATE_DIR/thread_fg"           # 守护进程复用前台识别：时间戳|包名（- 表示无目标）
 LOCK_DIR="$SCHED_HOME/.lock"
 
 # 应用独立模式管理的状态文件与规则文件

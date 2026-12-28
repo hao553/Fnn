@@ -415,12 +415,37 @@ function mode_json(mode, label,   s) {
 
 
 # ---------------- 线程规则 ----------------
-function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied, cr, trimline) {
+function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied, cr, trimline, mode, target, sf, parts, np) {
   marker = ENVIRON["PS_THREAD_ACTIVE"]
-  rf = ""
+  rf = ""; mode = ""; target = ""
   if (marker != "") {
-    if ((getline line < marker) > 0) rf = trim(line)
+    if ((getline line < marker) > 0) {
+      line = trim(line)
+      if (line ~ /^auto\|/) {
+        mode = "auto"
+        rf = line
+        sub(/^auto\|/, "", rf)
+        np = split(rf, parts, "|")
+        rf = parts[1]
+        if (rf == "-") rf = ""
+      } else if (line ~ /^rules\|/) {
+        mode = "rules"
+        rf = line
+        sub(/^rules\|/, "", rf)
+      } else if (line != "") {
+        mode = "rules"
+        rf = line
+      }
+    }
     close(marker)
+  }
+  if (mode == "auto") {
+    sf = ENVIRON["PS_THREAD_SAMPLE"]
+    if (sf != "" && (getline line < sf) > 0) {
+      np = split(line, parts, "|")
+      if (np >= 2 && parts[2] ~ /^[A-Za-z0-9_.]+$/) target = parts[2]
+    }
+    if (sf != "") close(sf)
   }
   n = 0; apps = ""; applied = 0
   if (rf != "") {
@@ -439,13 +464,16 @@ function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied
       if (!(pkg in TH_APP_SEEN)) { TH_APP_SEEN[pkg] = 1; apps = apps (apps == "" ? "" : ",") jstr(pkg) }
     }
     close(rf)
+  }
+  if (mode != "") {
     while ((getline line < ENVIRON["PS_THREAD_APPLIED"]) > 0) {
       if (line != "") applied++
     }
     close(ENVIRON["PS_THREAD_APPLIED"])
   }
-  return "{\"enabled\":" (rf != "" ? "true" : "false") \
-    ",\"path\":" jstr(rf) ",\"rules\":" n ",\"apps\":[" apps "],\"applied\":" applied "}"
+  return "{\"enabled\":" (mode != "" ? "true" : "false") \
+    ",\"mode\":" jstr(mode) ",\"path\":" jstr(rf) ",\"rules\":" n \
+    ",\"apps\":[" apps "],\"applied\":" applied ",\"target\":" jstr(target) "}"
 }
 
 # ---------------- 显示模式 / 应用规则 / 日志 ----------------

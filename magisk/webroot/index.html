@@ -187,6 +187,17 @@
   .danger-btn{appearance:none; width:100%; margin-top:12px; font-family:inherit; font-size:12.5px; font-weight:620; color:#ff8e9a; background:rgba(255,92,108,.09); border:1px solid rgba(255,92,108,.28); border-radius:12px; padding:11px 0; cursor:pointer}
   .danger-btn:active{background:rgba(255,92,108,.16)}
 
+  /* 版本更新 */
+  .upd-state{font-size:11.5px; line-height:1.7; color:var(--dim); word-break:break-word}
+  .upd-state.ok{color:var(--green)}
+  .upd-state.new{color:var(--amber); font-weight:600}
+  .upd-state.err{color:#ff8e9a}
+  .upd-notes{margin-top:9px; padding:9px 10px; background:#0b1018; border:1px solid rgba(255,255,255,.06); border-radius:11px; font-size:11px; line-height:1.7; color:#9aa4b8; white-space:pre-wrap; word-break:break-word; max-height:150px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.14) transparent}
+  .upd-actions{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}
+  .upd-actions .ghost.primary{color:var(--accent); border-color:var(--accent)}
+  .ghost:disabled{opacity:.4; cursor:default; pointer-events:none}
+  .upd-foot{margin-top:12px; padding-top:10px; border-top:1px dashed rgba(255,255,255,.07); font-size:11px; line-height:1.65; color:var(--faint); word-break:break-word}
+
   /* 底部导航 */
   .tabbar{position:relative; z-index:3; flex:0 0 auto; display:grid; grid-template-columns:repeat(4,1fr); min-height:68px; padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px)); border-top:1px solid rgba(255,255,255,.07); background:#0a0e15}
   .tab{appearance:none; position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; background:transparent; border:0; color:#5d6780; font-family:inherit; font-size:10px; cursor:pointer}
@@ -372,6 +383,18 @@
 
       <div class="card">
         <div class="card-head">
+          <div>
+            <div class="card-title">版本更新</div>
+            <div class="sub" id="upd-cur">当前版本 —</div>
+          </div>
+          <button type="button" class="ghost sm" id="upd-check">检查更新</button>
+        </div>
+        <div id="upd-body"></div>
+        <div class="upd-foot">直接查询 GitHub 公开 Release 接口，不经过任何中转服务器；需要设备能访问 GitHub。发现新版本后点按钮会用系统浏览器打开下载页。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
           <div class="card-title">本次操作</div>
           <div class="hint">通过 WebUI 执行</div>
         </div>
@@ -451,6 +474,14 @@
   var benchPending = false;
   var pollTimer = null;
 
+  /* 更新检查：纯前端直连 GitHub 公开接口，不依赖服务器 */
+  var UPD_REPO = 'hao553/Fnn';
+  var UPD_API = 'https://api.github.com/repos/' + UPD_REPO + '/releases/latest';
+  var UPD_PAGE = 'https://github.com/' + UPD_REPO + '/releases';
+  var UPD_RAW = 'https://raw.githubusercontent.com/' + UPD_REPO + '/main/magisk/module.prop';
+  var UPD_CDN = 'https://cdn.jsdelivr.net/gh/' + UPD_REPO + '@main/magisk/module.prop';
+  var UPD = { state:'idle', busy:false, latest:'', url:'', asset:'', notes:'', source:'', at:'', msg:'' };
+
   /* ---------------- 工具 ---------------- */
   function $(id){ return document.getElementById(id); }
   function pad2(n){ return (n < 10 ? '0' : '') + n; }
@@ -517,7 +548,13 @@
   }
   function threadBrief(t){
     if (!t || !t.enabled) return '未启用';
-    return '已启用 · ' + (Number(t.rules) || 0) + ' 条规则' +
+    if (t.mode === 'auto'){
+      var s = '自动选核' + (t.target ? ' · 前台 ' + t.target : '');
+      if (Number(t.rules) > 0) s += ' · 固定规则 ' + t.rules + ' 条';
+      if (Number(t.applied) > 0) s += ' · 已绑定 ' + t.applied + ' 个线程';
+      return s;
+    }
+    return '固定规则 · ' + (Number(t.rules) || 0) + ' 条' +
       (Number(t.applied) > 0 ? ' · 已绑定 ' + t.applied + ' 个线程' : '');
   }
   function fmtCpuRange(o){
@@ -765,7 +802,11 @@
           '、前台 ' + cpusetSpec(p.cpuset.foreground) + '、后台 ' + cpusetSpec(p.cpuset.background);
       }
       if (DATA.thread && DATA.thread.enabled){
-        cset += '；线程规则已启用（' + (Number(DATA.thread.rules) || 0) + ' 条）';
+        if (DATA.thread.mode === 'auto'){
+          cset += '；线程自动选核已启用' + (Number(DATA.thread.rules) > 0 ? '（含固定规则 ' + DATA.thread.rules + ' 条）' : '');
+        } else {
+          cset += '；线程规则已启用（' + (Number(DATA.thread.rules) || 0) + ' 条）';
+        }
       }
       htmlOf(desc, esc('schedutil 积极升频' +
         (p.little && p.little.hispeed > 0 ? '（小核 hispeed ' + mhzCpu(p.little.hispeed) + '）' : '') +
@@ -1068,6 +1109,161 @@
     return s;
   }
 
+  /* ---------------- 版本更新 ---------------- */
+  function verNums(v){
+    var m = String(v == null ? '' : v).trim().match(/v?(\d+(?:\.\d+)*)/i);
+    if (!m) return [];
+    return m[1].split('.').map(function(x){ return parseInt(x, 10) || 0; });
+  }
+  function verCmp(a, b){
+    var x = verNums(a), y = verNums(b);
+    if (!x.length || !y.length) return null;
+    var n = Math.max(x.length, y.length);
+    for (var i = 0; i < n; i++){
+      var p = x[i] || 0, q = y[i] || 0;
+      if (p > q) return 1;
+      if (p < q) return -1;
+    }
+    return 0;
+  }
+  function fetchText(url, ms, headers){
+    return new Promise(function(resolve, reject){
+      var done = false, ctrl = null, tm = null;
+      function fin(ok, val){
+        if (done) return;
+        done = true;
+        clearTimeout(tm);
+        if (ok) resolve(val); else reject(val);
+      }
+      tm = setTimeout(function(){
+        try { if (ctrl) ctrl.abort(); } catch(e){}
+        fin(false, new Error('请求超时'));
+      }, ms);
+      var opt = { method: 'GET', cache: 'no-store', headers: headers || {} };
+      if (typeof AbortController === 'function'){
+        try { ctrl = new AbortController(); opt.signal = ctrl.signal; } catch(e){}
+      }
+      try {
+        fetch(url, opt).then(function(r){
+          return r.text().then(function(t){
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            fin(true, t);
+          });
+        }).catch(function(e){ fin(false, e || new Error('网络错误')); });
+      } catch(e){
+        fin(false, e);
+      }
+    });
+  }
+  function safeUpdUrl(u){
+    return /^https:\/\/github\.com\/hao553\/Fnn\/[A-Za-z0-9._~\-\/]+$/.test(String(u || ''));
+  }
+  async function openExternal(url){
+    if (!safeUpdUrl(url)){ toast('链接不合法'); return; }
+    if (BRIDGE && SCHED_BIN){
+      var r = await ksuExec('am start -a android.intent.action.VIEW -f 0x10000000 -d ' + shq(url));
+      if (r.errno === 0) return;
+    }
+    try { window.open(url, '_blank'); } catch(e){ toast('无法打开链接'); }
+  }
+  async function checkUpdate(){
+    if (UPD.busy) return;
+    UPD.busy = true;
+    UPD.state = 'checking';
+    UPD.msg = '';
+    renderUpdate();
+    var cur = (DATA && DATA.version) || '';
+    var latest = '', url = UPD_PAGE, notes = '', asset = '', source = 'GitHub Release';
+    var firstErr = '';
+    try {
+      var txt = await fetchText(UPD_API, 10000, { 'Accept': 'application/vnd.github+json' });
+      var j = JSON.parse(txt);
+      latest = String((j && (j.tag_name || j.name)) || '').trim();
+      if (!latest) throw new Error('返回数据缺少版本号');
+      if (safeUpdUrl(j.html_url)) url = j.html_url;
+      notes = String(j.body || '').trim();
+      var as = (j && j.assets) || [];
+      for (var i = 0; i < as.length; i++){
+        var au = String((as[i] && as[i].browser_download_url) || '');
+        if (/\.zip$/i.test(String((as[i] && as[i].name) || '')) && safeUpdUrl(au)){ asset = au; break; }
+      }
+    } catch(e){
+      firstErr = (e && e.message) || '网络错误';
+      if (/Failed to fetch|NetworkError|Load failed|Network request failed/i.test(firstErr)) firstErr = '网络不可达或请求被拦截';
+      // 备用源：只读取 module.prop 的 version 字段，不提供 Release 说明
+      var alts = [UPD_RAW, UPD_CDN];
+      for (var k = 0; k < alts.length; k++){
+        try {
+          var mt = await fetchText(alts[k], 7000);
+          var mm = String(mt).match(/^\s*version\s*=\s*([^\r\n]+)/m);
+          if (mm && mm[1].trim()){
+            latest = mm[1].trim();
+            source = k === 0 ? 'GitHub 源文件' : 'jsDelivr 备用源';
+            url = UPD_PAGE;
+            break;
+          }
+        } catch(e2){}
+      }
+      if (!latest){
+        UPD.busy = false;
+        UPD.state = 'error';
+        UPD.msg = '无法连接 GitHub（' + firstErr + '），请检查网络或代理后重试。';
+        renderUpdate();
+        return;
+      }
+    }
+    UPD.busy = false;
+    UPD.latest = latest;
+    UPD.url = url || UPD_PAGE;
+    UPD.asset = asset;
+    UPD.notes = notes;
+    UPD.source = source;
+    UPD.at = hhmm(new Date());
+    var cmp = verCmp(latest, cur);
+    if (cmp === null){
+      UPD.state = 'error';
+      UPD.msg = '已获取线上版本 ' + latest + '，但当前版本号（' + (cur || '未知') + '）无法比较。';
+    } else if (cmp > 0){
+      UPD.state = 'new';
+    } else if (cmp === 0){
+      UPD.state = 'latest';
+    } else {
+      UPD.state = 'ahead';
+    }
+    renderUpdate();
+  }
+  function renderUpdate(){
+    var cur = (DATA && DATA.version) || '?';
+    setText('upd-cur', '当前版本 v' + cur);
+    var btn = $('upd-check');
+    if (btn){
+      btn.disabled = !!UPD.busy;
+      textOf(btn, UPD.busy ? '检查中…' : (UPD.state === 'idle' ? '检查更新' : '重新检查'));
+    }
+    var ver = String(UPD.latest || '').replace(/^v/i, '');
+    var html = '';
+    if (UPD.state === 'idle'){
+      html = '<div class="upd-state">点右上角按钮查询 GitHub 上是否有新版本发布。也可以先在状态页确认当前版本，再检查更新。</div>';
+    } else if (UPD.state === 'checking'){
+      html = '<div class="upd-state">正在查询 GitHub Releases…</div>';
+    } else if (UPD.state === 'latest'){
+      html = '<div class="upd-state ok">已是最新版本 · v' + esc(ver) + '（' + esc(UPD.at) + ' 检查）</div>';
+    } else if (UPD.state === 'ahead'){
+      html = '<div class="upd-state">当前版本高于线上最新发布版（v' + esc(ver) + '），属于开发中版本。</div>';
+    } else if (UPD.state === 'new'){
+      html = '<div class="upd-state new">发现新版本 v' + esc(ver) + '（来源：' + esc(UPD.source || 'GitHub') + ' · ' + esc(UPD.at) + ' 检查）</div>';
+      if (UPD.notes) html += '<div class="upd-notes">' + esc(UPD.notes.slice(0, 1200)) + '</div>';
+      html += '<div class="upd-actions">';
+      if (UPD.asset) html += '<button type="button" class="ghost sm primary" data-open="' + esc(UPD.asset) + '">下载安装包 ZIP</button>';
+      html += '<button type="button" class="ghost sm" data-open="' + esc(UPD.url || UPD_PAGE) + '">打开 Release 页面</button>';
+      html += '</div><div class="upd-state" style="margin-top:8px">下载后按平时的方式在模块管理器里刷入，重启生效。</div>';
+    } else if (UPD.state === 'error'){
+      html = '<div class="upd-state err">' + esc(UPD.msg || '检查失败') + '</div>' +
+        '<div class="upd-actions"><button type="button" class="ghost sm" data-open="' + esc(UPD_PAGE) + '">用浏览器打开 Releases</button></div>';
+    }
+    htmlOf($('upd-body'), html);
+  }
+
   function renderStatus(){
     var st = DATA.state, sw = DATA.switches;
     var mode = appliedMode();
@@ -1083,7 +1279,7 @@
       ['内存', (mem.total_gib || '?') + ' GiB（' + (mem.capacity_gb || '?') + 'GB 档）· 颗粒 ' + (mem.vendor || '未检测到') + (mem.zram ? ' · ' + mem.zram : '')],
       ['内存微调', mem.applied || '—'],
       ['线程亲和性', cpusetBrief(DATA.cpuset)],
-      ['线程规则', threadBrief(DATA.thread)],
+      ['线程调度', threadBrief(DATA.thread)],
       ['应用独立模式', (sw.app ? '开启' : '关闭') + ' · ' + Math.max((DATA.apps || []).length, (DATA.installed || []).length) + ' 个应用' + (st.app_skip === '*' ? ' · 已手动锁定（全局模式优先）' : '') + (st.app_active ? ' · 接管中 ' + (appLabel(st.app_active) || st.app_active) : '')],
       ['调度引擎', '内置（不依赖 fas-rs / Uperf / Scene）'],
       ['守护进程', st.daemon_running ? '运行中（pid ' + st.daemon_pid + '）' : '未运行'],
@@ -1098,6 +1294,7 @@
       ? tail.map(function(l){ return '<div class="log-raw">' + esc(l) + '</div>'; }).join('')
       : '<div class="ops-empty">暂无日志</div>');
     renderOps();
+    renderUpdate();
   }
 
   // 只渲染当前页签；切换页签时再重渲染对应页，避免每 10 秒全量重建四页 DOM
@@ -1258,6 +1455,15 @@
       confirmClick(this, '恢复基线（sched restore）', '再点一次确认恢复基线', function(){
         runAction('restore', '已恢复基线');
       });
+    });
+
+    $('upd-check').addEventListener('click', function(){
+      if (!UPD.busy) checkUpdate();
+    });
+    $('upd-body').addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('[data-open]') : null;
+      if (!b) return;
+      openExternal(b.dataset.open || '');
     });
 
     $('boot-retry').addEventListener('click', function(){

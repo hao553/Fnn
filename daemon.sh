@@ -4,7 +4,9 @@
 #   2) 跑分模式倒计时：到期自动回退 normal
 #   3) 应用独立模式：每 APP_POLL_INTERVAL 秒（默认 4 秒）识别一次前台 App，按 conf/apps.conf 自动切模式
 #   4) 关键节点守护：每 4 秒把被系统改回的 governor / schedutil 参数重写回去（GUARD_ENABLED=1）
-#   5) 线程规则：游戏模式启用线程规则时，按线程名维护亲和性（新线程补绑、退出恢复）
+#   5) 线程调度：游戏模式启用时，自动选核（角色分层 + 动态补漏，采样 /proc 线程占用、
+#      大核确认换绑，线程启用时约 1s 一轮）或固定规则（按线程名）维护亲和性；
+#      新线程补绑、离开目标/退出恢复
 # 主循环里尽量用 shell 内建 read 读状态文件，减少子进程 fork，降低待机耗电与系统卡顿。
 
 SCHED_ROOT=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
@@ -41,6 +43,7 @@ run_daemon() {
   ensure_dirs || exit 1
   # 升级迁移：已有应用扫描结果时，补齐默认普通规则并缓存应用名（之后每轮不再重复）
   app_post_scan
+  THREAD_IN_DAEMON=1
   printf '%s' "$$" > "$STATE_DAEMON_PID"
   trap 'rm -f "$STATE_DAEMON_PID"; exit 0' TERM INT
   log "daemon 启动 pid=$$"
@@ -89,7 +92,7 @@ run_daemon() {
       fi
     fi
 
-    # 5) 线程规则：启用时每轮维护（约 2 秒一次），每 15 轮强制重写一遍；
+    # 5) 线程调度：启用时每轮维护（约 1 秒一次，动态采样窗口 1s），每 15 轮强制重写一遍；
     #    若状态标记已被清掉但还残留绑定记录，则恢复线程到全部 CPU
     if [ -f "$STATE_THREAD_ACTIVE" ]; then
       _thread_cycle=$((_thread_cycle + 1))
@@ -100,7 +103,12 @@ run_daemon() {
       thread_disable
     fi
 
-    sleep 2
+    # 线程调度启用（仅 gaming 等启用线程的模式）时 1s 一轮；其它模式保持 2s
+    if [ -f "$STATE_THREAD_ACTIVE" ]; then
+      sleep 1
+    else
+      sleep 2
+    fi
   done
 }
 

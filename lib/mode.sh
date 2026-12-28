@@ -43,9 +43,14 @@ load_profile() {
   CPUSET_ENABLED=0
   CPUSET_TOP_APP=""; CPUSET_UI=""; CPUSET_FOREGROUND=""; CPUSET_BACKGROUND=""
   CPUSET_SYSTEM_BACKGROUND=""; CPUSET_RESTRICTED=""
-  # 线程级规则（按线程名绑核）默认关闭，profile 里显式 THREAD_ENABLED=1 才启用
+  # 线程级调度默认关闭，profile 里显式 THREAD_ENABLED=1 才启用
   THREAD_ENABLED=0
+  THREAD_MODE="auto"        # auto=前台 App 按占用自动选核；rules=按线程名固定规则
   THREAD_RULES_FILE="threads.conf"
+  THREAD_TOP_N=2            # 自动模式下上大核的线程名额（按占用排名）
+  THREAD_ACTIVE_PCT=5       # 活跃门槛：平滑占用达到该百分比才参与大核排名
+  THREAD_CONFIRM_ROUNDS=2   # 大核归属变化需连续确认的轮数（每轮约 2 秒）
+  THREAD_RENDER_GUARD=1     # 1=渲染类线程至少保留一个大核名额
 
   . "$_pf"
   return 0
@@ -123,7 +128,7 @@ apply_mode() {
   # 内存轻量调度
   apply_mem
 
-  # 线程级规则（按线程名绑核）：可用时把 top-app 组级限制放开为 all，
+  # 线程级调度（自动选核 / 固定规则）：可用时把 top-app 组级限制放开为 all，
   # 否则保留 profile 的 CPUSET_TOP_APP（退回原来的 cpuset 分组行为）
   THREAD_ACTIVE=0
   THREAD_ACTIVE_RULES=""
@@ -134,7 +139,7 @@ apply_mode() {
   # 线程亲和性（cpuset）：profile 启用时写入，否则恢复基线
   cpuset_sync
 
-  # 线程级规则：启用则记录并开始绑定；否则恢复之前绑定
+  # 线程级调度：启用则记录并开始绑定 / 采样；否则恢复之前绑定
   thread_sync_mode
 
   # 固化守护规格
@@ -206,7 +211,7 @@ GPU: $(read_val "$GPU_DEVFREQ/governor")  $(read_val "$GPU_DEVFREQ/min_freq") ~ 
 线程亲和性: $_cs"
 
   _ts=$(thread_summary_text 2>/dev/null) && _out="${_out}
-线程规则: $_ts"
+线程调度: $_ts"
 
   printf '%s\n' "$_out" > "$STATE_SUMMARY"
 }
@@ -505,14 +510,20 @@ cmd_detect() {
     say "cpuset: 未找到 cpuset 目录（跳过线程亲和性）"
   fi
 
-  if _tf=$(thread_rules_path 2>/dev/null); then
-    if [ -f "$STATE_THREAD_ACTIVE" ]; then
-      say "线程规则: 已启用（规则文件 $_tf，已绑定 $(thread_applied_count) 个线程）"
+  if [ -f "$STATE_THREAD_ACTIVE" ] && thread_active_parse; then
+    if [ "$TH_ACTIVE_MODE" = "auto" ]; then
+      if [ -n "$TH_ACTIVE_RULES" ]; then
+        say "线程调度: 已启用（自动选核，已绑定 $(thread_applied_count) 个线程；固定规则 $TH_ACTIVE_RULES）"
+      else
+        say "线程调度: 已启用（自动选核（纯自动），已绑定 $(thread_applied_count) 个线程）"
+      fi
     else
-      say "线程规则: 未启用（规则文件 $_tf）"
+      say "线程调度: 已启用（固定规则 ${TH_ACTIVE_RULES:-?}，已绑定 $(thread_applied_count) 个线程）"
     fi
+  elif _tf=$(thread_rules_path 2>/dev/null); then
+    say "线程调度: 未启用（可用规则文件 $_tf）"
   else
-    say "线程规则: 未找到规则文件（默认 profiles/threads.conf）"
+    say "线程调度: 未启用（默认 profiles/threads.conf）"
   fi
 
   say "调度引擎: 内置（不依赖 fas-rs / Uperf / Scene）"
@@ -556,9 +567,12 @@ cmd_restore() {
         "$STATE_BENCH_DEADLINE" "$STATE_SUMMARY" \
         "$STATE_APP_AUTO" "$STATE_APP_ACTIVE" "$STATE_APP_RETURN" \
         "$STATE_APP_FG" "$STATE_APP_SKIP" \
-        "$STATE_THREAD_ACTIVE" "$STATE_THREAD_APPLIED"
+        "$STATE_THREAD_ACTIVE" "$STATE_THREAD_ACTIVE.tmp" "$STATE_THREAD_APPLIED" \
+        "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" \
+        "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
+        "$STATE_THREAD_APPLIED.tmp" "$STATE_THREAD_FG"
   release_lock
-  say "已恢复基线（CPU / GPU / 刷新率 / 触控 / 内存 vm / 线程亲和性 / 线程规则 / 应用接管状态）"
+  say "已恢复基线（CPU / GPU / 刷新率 / 触控 / 内存 vm / 线程亲和性 / 线程调度 / 应用接管状态）"
   say "提示：跑分等模式下改过的 governor 已切回，守护进程若在运行请手动停掉"
   return 0
 }

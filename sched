@@ -32,8 +32,9 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
         查看 / 切换模式
         normal    普通模式（schedutil，小核 700–1800 MHz、大核 900–1900 MHz、GPU 400–700 MHz）
         gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 锁 700 MHz，触控与刷新率最高；
-                  线程级规则按线程名绑核：UnityMain / UnityGfxDeviceW → 大核，其余游戏线程 → 小核；
-                  未找到线程规则文件时退回 cpuset 分组：大核跑前台重负载、4 个小核跑前台、2 个跑后台）
+                  线程调度默认自动选核：按前台 App 线程 CPU 占用把前 2 名活跃线程分到两个大核、
+                  渲染线程保留大核名额、其余线程落小核（threads.conf 命中的线程仍按固定规则）；
+                  无 taskset 时退回 cpuset 分组：大核跑前台重负载、4 个小核跑前台、2 个跑后台）
         benchmark 跑分模式（全核 performance 锁最高频，默认 600 秒后自动回退 normal）
         powersave 省电模式（小核 300–1100 MHz、大核 500–1300 MHz、GPU 305–410 MHz，刷新率 60Hz）
   refresh [on|off|max|auto|<fps>|reset]
@@ -44,7 +45,8 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
         查看 / 设置触控采样率（可整层开关；off 恢复基线，on=重新启用）
   mem         查看内存容量 / 颗粒 / zram 与当前 vm 参数（轻量内存调度状态）
   thread [status|apply]
-        查看 / 重新应用线程规则（规则文件默认 profiles/threads.conf，可用 conf/threads.conf 覆盖）
+        查看 / 重新应用线程调度（自动选核：前台 App 线程按占用上大核/小核；固定规则文件默认
+        profiles/threads.conf，可用 conf/threads.conf 覆盖；gaming.conf 的 THREAD_MODE=rules 切回纯规则）
   app [list|scan|set <包名> <模式>|del <包名>|clear|on|off|fg]
         应用独立模式管理：每个用户应用都有模式（默认普通），进入自动切模式、离开恢复进入前的模式
         list                          查看当前规则 / 已扫描的用户应用数量

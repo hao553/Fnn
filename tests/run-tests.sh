@@ -29,6 +29,13 @@ export MOCK_STATE="$TMP/mock-settings"
 export MOCK_LOG="$TMP/mock-calls.log"
 export PATH="$TMP/bin:$PATH"
 
+# 备用 profile 目录：分别测试固定规则模式（THREAD_MODE=rules）与纯自动（不读取规则文件）
+mkdir -p "$TMP/profiles-rules" "$TMP/profiles-norules"
+cp "$ROOT/profiles/"* "$TMP/profiles-rules/"
+cp "$ROOT/profiles/"* "$TMP/profiles-norules/"
+sed -i 's/^THREAD_MODE=.*/THREAD_MODE="rules"/' "$TMP/profiles-rules/gaming.conf"
+sed -i 's/^THREAD_RULES_FILE=.*/THREAD_RULES_FILE="none"/' "$TMP/profiles-norules/gaming.conf"
+
 # ---------------- 断言 ----------------
 check_eq() { # 描述 期望 实际
   if [ "$2" = "$3" ]; then
@@ -62,6 +69,11 @@ check_not_contains() { # 描述 不应出现的子串 文本
 OUT=""
 run() {
   OUT=$(sh "$SCHED" "$@" 2>&1)
+  LAST_RC=$?
+}
+run_alt() { # 备用 profile 目录 命令...
+  _ap=$1; shift
+  OUT=$(SCHED_PROFILE_DIR="$_ap" sh "$SCHED" "$@" 2>&1)
   LAST_RC=$?
 }
 
@@ -158,6 +170,9 @@ printf '10\n'   > "$TMP/proc/sys/vm/dirty_background_ratio"
 printf '500\n'  > "$TMP/proc/sys/vm/dirty_writeback_centisecs"
 printf '3000\n' > "$TMP/proc/sys/vm/dirty_expire_centisecs"
 printf '100\n'  > "$TMP/proc/sys/vm/vfs_cache_pressure"
+
+# /proc/stat：自动选核用总 CPU tick 基线（测试通过累加它模拟采样窗口）
+printf 'cpu 100000 0 0 100000 0 0 0 0 0 0\n' > "$TMP/proc/stat"
 
 # ---------------- mock 命令 ----------------
 cat > "$TMP/bin/getprop" <<'EOF'
@@ -285,13 +300,44 @@ setup_game_proc() {
   printf 'Worker Thread\n'    > "$TMP/proc/4242/task/4244/comm"
   printf 'Thread-122\n'       > "$TMP/proc/4242/task/4245/comm"
   printf 'binder:4242_1\n'    > "$TMP/proc/4242/task/4247/comm"
+  for _t in 4242 4243 4244 4245 4247; do
+    printf '%s (thread) S 1 1 0 0 0 0 0 0 0 0 %s %s 0 0 0\n' "$_t" 0 0 > "$TMP/proc/4242/task/$_t/stat"
+  done
   mkdir -p "$MOCK_STATE"
   printf '4242' > "$MOCK_STATE/pids_com.tencent.tmgp.cod"
+  printf 'com.tencent.tmgp.cod' > "$MOCK_STATE/foreground"
 }
 
 teardown_game_proc() {
   rm -f "$MOCK_STATE/pids_com.tencent.tmgp.cod"
   rm -rf "$TMP/proc/4242" "$TMP/proc/4243" "$TMP/proc/4244" "$TMP/proc/4245" "$TMP/proc/4246" "$TMP/proc/4247"
+  printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
+}
+
+# 自动选核用的伪前台 App（com.example.game，pid 5000）
+set_auto_thread() { # tid 线程名 utime stime
+  mkdir -p "$TMP/proc/5000/task/$1" "$TMP/proc/$1"
+  printf '%s\n' "$2" > "$TMP/proc/5000/task/$1/comm"
+  printf '%s (%s) S 1 1 0 0 0 0 0 0 0 0 %s %s 0 0 0\n' "$1" "$2" "$3" "$4" > "$TMP/proc/5000/task/$1/stat"
+}
+mock_total() { # 写入 /proc/stat 总 tick（sum 前 8 项 = 参数）
+  printf 'cpu %s 0 0 %s 0 0 0 0 0 0\n' "$1" 0 > "$TMP/proc/stat"
+}
+setup_auto_proc() {
+  mkdir -p "$TMP/proc/5000" "$MOCK_STATE"
+  rm -rf "$TMP/proc/5000" "$TMP/proc"/[0-9]*
+  mkdir -p "$TMP/proc/5000"
+  set_auto_thread 5000 "UnityMain" 0 0
+  set_auto_thread 5001 "Worker Thread" 0 0
+  set_auto_thread 5002 "RenderThread" 0 0
+  set_auto_thread 5003 "Loader" 0 0
+  printf '5000' > "$MOCK_STATE/pids_com.example.game"
+  printf 'com.example.game' > "$MOCK_STATE/foreground"
+}
+teardown_auto_proc() {
+  rm -f "$MOCK_STATE/pids_com.example.game"
+  rm -rf "$TMP/proc/5000" "$TMP/proc/5000" "$TMP/proc/5001" "$TMP/proc/5002" "$TMP/proc/5003" "$TMP/proc/5004"
+  printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
 }
 
 # ================= 用例 =================
@@ -410,7 +456,7 @@ check_eq "gaming cpuset 根节点不动(0-7)" "0-7" "$(cat "$SCHED_DEV_ROOT/cpus
 check_eq "gaming cpuset 基线已保存" "1" "$([ -s "$SCHED_HOME/state/cpuset_baseline" ] && echo 1 || echo 0)"
 check_contains "gaming 摘要含线程亲和性" "线程亲和性: top-app=0-7" "$OUT"
 check_contains "gaming 摘要含 foreground=0-3" "foreground=0-3" "$OUT"
-check_contains "gaming 摘要含线程规则" "线程规则: 已启用（4 条规则 / 1 个应用，当前绑定 0 个线程）" "$OUT"
+check_contains "gaming 摘要含线程调度" "线程调度: 已启用（自动选核 / 4 条固定规则 · 前台 未识别，当前绑定 0 个线程）" "$OUT"
 
 # ---- 2b. 线程规则：按线程名绑核（UnityMain 独占大核7、UnityGfxDeviceW 独占大核6、其余小核） ----
 setup_game_proc
@@ -426,7 +472,7 @@ check_contains "线程规则: 状态记录 UnityGfxDeviceW" "4243|40|UnityGfxDev
 check_contains "线程规则: 状态记录 Worker Thread" "4244|3f|Worker Thread" "$(cat "$SCHED_HOME/state/thread_applied")"
 check_contains "线程规则: 状态记录 binder" "4247|ff|binder:4242_1" "$(cat "$SCHED_HOME/state/thread_applied")"
 check_eq "线程规则: 状态文件 5 行" 5 "$(wc -l < "$SCHED_HOME/state/thread_applied" | tr -d ' ')"
-check_contains "线程规则: 摘要显示已绑定 5 个" "线程规则: 已启用（4 条规则 / 1 个应用，当前绑定 5 个线程）" "$OUT"
+check_contains "线程规则: 摘要显示已绑定 5 个" "线程调度: 已启用（自动选核 / 4 条固定规则 · 前台 com.tencent.tmgp.cod，当前绑定 5 个线程）" "$OUT"
 run thread
 check_eq "thread 命令退出码" 0 "$LAST_RC"
 check_contains "thread 输出已启用" "状态: 已启用（当前模式 gaming）" "$OUT"
@@ -442,7 +488,8 @@ check_contains "thread 输出绑定明细 UnityGfxDeviceW" "tid=4243  mask=40  U
 check_contains "thread 输出绑定明细 binder" "tid=4247  mask=ff  binder:4242_1" "$OUT"
 run json
 check_contains "json 线程规则已启用" '"thread":{"enabled":true' "$OUT"
-check_contains "json 线程规则计数" '"rules":4,"apps":["com.tencent.tmgp.cod"],"applied":5}' "$OUT"
+check_contains "json 线程规则计数" '"mode":"auto","path":"' "$OUT"
+check_contains "json 线程规则计数2" '"rules":4,"apps":["com.tencent.tmgp.cod"],"applied":5,"target":"com.tencent.tmgp.cod"}' "$OUT"
 check_contains "json 线程规则激活时 cpuset top-app=0-7" '"cpuset":{"top-app":"0-7"' "$OUT"
 
 # 用户覆盖：conf/threads.conf 优先，线程名支持通配符
@@ -463,7 +510,7 @@ check_contains "线程规则覆盖: 显示通配符规则" "com.tencent.tmgp.cod
 rm -f "$SCHED_HOME/conf/threads.conf"
 
 run mode normal
-check_not_contains "离开 gaming: 摘要不再出现线程规则" "线程规则:" "$OUT"
+check_not_contains "离开 gaming: 摘要不再出现线程调度" "线程调度:" "$OUT"
 check_eq "离开 gaming: UnityMain 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4242")"
 check_eq "离开 gaming: UnityGfxDeviceW 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4243")"
 check_eq "离开 gaming: Worker Thread 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4244")"
@@ -477,6 +524,290 @@ run mode gaming
 check_eq "无游戏进程: gaming 退出码" 0 "$LAST_RC"
 check_contains "无游戏进程: 摘要规则启用但绑定 0 个" "当前绑定 0 个线程" "$OUT"
 run mode normal
+
+# ---- 2c. 自动选核（v1.1.0）：保守分层 + 通用角色规则 + 仅补漏动态采样 ----
+setup_auto_proc
+mock_total 200000
+export THREAD_NOW=1700000000
+run mode gaming
+check_eq "auto: 退出码" 0 "$LAST_RC"
+check_contains "auto: 摘要自动选核" "线程调度: 已启用（自动选核 / 4 条固定规则 · 前台 com.example.game，当前绑定 4 个线程）" "$OUT"
+# 角色规则：启用即绑定（force + 目标切换确认）：MAIN→7(80)、RENDER→6(40)、WORK/UNKNOWN→小核(3f)
+check_eq "auto 角色: UnityMain(MAIN)→大核7(80)" "80" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "auto 角色: RenderThread(RENDER)→大核6(40)" "40" "$(cat "$MOCK_STATE/affinity/5002")"
+check_eq "auto 角色: Worker(WORK)→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5001")"
+check_eq "auto 角色: Loader(UNKNOWN)→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+run thread
+check_eq "auto thread 退出码" 0 "$LAST_RC"
+check_contains "auto thread 模式行" "模式: 自动选核" "$OUT"
+check_contains "auto thread 自动参数" "采样 1s · 角色规则 开 · 动态 3窗/单窗≥25%/均值≥35% → 共享大核 c3 · 降级 2窗 · 迁移冷却 3s · 动态上限 1 · 渲染保护 开" "$OUT"
+check_contains "auto thread 大核映射" "大核映射: 主 CPU 7 (mask 80) / 渲染 CPU 6 (mask 40)" "$OUT"
+check_contains "auto thread 前台" "前台: com.example.game" "$OUT"
+check_contains "auto thread 目标进程" "目标进程: 5000" "$OUT"
+check_contains "auto thread 状态记录" "tid=5000  mask=80  UnityMain" "$OUT"
+check_contains "auto thread 状态记录2" "tid=5002  mask=40  RenderThread" "$OUT"
+check_not_contains "auto thread 采样展示不串字段" "UnityMain|" "$OUT"
+run json
+check_contains "auto json mode/target" '"mode":"auto"' "$OUT"
+check_contains "auto json target" '"target":"com.example.game"' "$OUT"
+if command -v python3 >/dev/null 2>&1; then
+  _auto_json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); t=d["thread"]; assert t["enabled"] is True and t["mode"]=="auto" and t["target"]=="com.example.game" and t["applied"]==4 and t["rules"]==4; print("ok")' 2>/dev/null)
+  check_eq "auto json 可被标准解析器解析" ok "$_auto_json_ok"
+fi
+
+# 新线程先落小核（不等确认）
+mock_total 201600
+set_auto_thread 5004 "LateThread" 0 0
+run thread apply
+check_eq "auto 新线程: 立即落小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5004" 2>/dev/null)"
+check_eq "auto 新线程: UnityMain 不变(80)" "80" "$(cat "$MOCK_STATE/affinity/5000")"
+
+# WORK 角色高占用（3 窗 100%）也不升大核
+mock_total 203200; set_auto_thread 5001 "Worker Thread" 200 0; run thread apply
+mock_total 204800; set_auto_thread 5001 "Worker Thread" 400 0; run thread apply
+mock_total 206400; set_auto_thread 5001 "Worker Thread" 600 0; run thread apply
+check_eq "角色: WORK 高占用仍小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5001")"
+
+# 未知线程动态：连续 3 窗 raw=50% 才候选；pending 1 轮不换绑；第 2 轮确认升共享大核 c0
+mock_total 208000; set_auto_thread 5003 "Loader" 100 0; run thread apply
+check_eq "动态1窗: 仍 3f" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+mock_total 209600; set_auto_thread 5003 "Loader" 200 0; run thread apply
+check_eq "动态2窗: 仍 3f" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+mock_total 211200; set_auto_thread 5003 "Loader" 300 0; run thread apply
+check_eq "动态3窗: 仍 3f（待确认）" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+check_contains "动态3窗: pending 含 5003:c0" "5003:c0" "$(cat "$SCHED_HOME/state/thread_pending" 2>/dev/null)"
+mock_total 212800; set_auto_thread 5003 "Loader" 400 0; run thread apply
+check_eq "动态4轮: 升共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
+
+# 降级：低占用 2 窗且冷却 >=3s 才收；冷却期内保持，确认 2 轮后收回 3f
+tn() { THREAD_NOW=$((THREAD_NOW + ${1:-1})); export THREAD_NOW; }
+tn
+mock_total 214400; run thread apply
+check_eq "降级窗1: 仍 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
+tn
+mock_total 216000; run thread apply
+check_eq "降级窗2: 仍 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
+tn
+mock_total 217600; run thread apply
+check_eq "降级窗3: 待确认仍 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
+check_contains "降级窗3: pending 不再含 5003" "1|5000:80,5002:40" "$(cat "$SCHED_HOME/state/thread_pending" 2>/dev/null)"
+tn
+mock_total 219200; run thread apply
+check_eq "降级窗4: 确认后收回 3f" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+check_eq "降级窗4: 清理 pending" 0 "$([ -f "$SCHED_HOME/state/thread_pending" ] && echo 1 || echo 0)"
+
+# 冷却期内不重复升级：同秒 3 窗高占用不计冷却 → 不升；3 秒后再 2 轮确认升回 c0
+set_auto_thread 5003 "Loader" 500 0; mock_total 220800; run thread apply
+set_auto_thread 5003 "Loader" 600 0; mock_total 222400; run thread apply
+set_auto_thread 5003 "Loader" 700 0; mock_total 224000; run thread apply
+check_eq "限流: 冷却期内高占用不升" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+check_eq "限流: 无 pending" 0 "$([ -f "$SCHED_HOME/state/thread_pending" ] && echo 1 || echo 0)"
+tn 3
+set_auto_thread 5003 "Loader" 800 0; mock_total 225600; run thread apply
+check_eq "限流: 冷却到期后待确认" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+tn
+set_auto_thread 5003 "Loader" 900 0; mock_total 227200; run thread apply
+check_eq "限流: 确认后升 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
+
+# 切到桌面：全部恢复全核并清理采样/绑定/待确认
+printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
+tn
+run thread apply
+check_eq "auto 离桌: UnityMain 恢复全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "auto 离桌: RenderThread 恢复全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/5002")"
+check_eq "auto 离桌: Loader 恢复全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/5003")"
+check_eq "auto 离桌: 清理 applied" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+check_eq "auto 离桌: 清理 sample" 0 "$([ -f "$SCHED_HOME/state/thread_sample" ] && echo 1 || echo 0)"
+check_eq "auto 离桌: 清理 pending" 0 "$([ -f "$SCHED_HOME/state/thread_pending" ] && echo 1 || echo 0)"
+run thread
+check_contains "auto 离桌: thread 目标未检测到" "目标进程: 未检测到" "$OUT"
+run json
+check_contains "auto 离桌: json 已绑定 0" '"applied":0,"target":""' "$OUT"
+run mode normal
+teardown_auto_proc
+check_eq "auto 离桌: normal 后无残留线程状态" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+
+# 桌面/系统界面不作为自动目标：即使 COD 进程在跑也不绑（固定规则模式才会全局绑定规则包）
+setup_game_proc
+printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
+run mode gaming
+check_eq "auto 桌面排除: 不绑定规则包 COD" 0 "$([ -s "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+check_contains "auto 桌面排除: 摘要前台未识别" "线程调度: 已启用（自动选核 / 4 条固定规则 · 前台 未识别，当前绑定 0 个线程）" "$OUT"
+run mode normal
+teardown_game_proc
+
+# ---- 2d. 回退兼容：THREAD_MODE=rules 固定规则模式（v1.0.x 行为） ----
+setup_game_proc
+run_alt "$TMP/profiles-rules" mode gaming
+check_eq "rules 模式: 退出码" 0 "$LAST_RC"
+check_eq "rules 模式: UnityMain 大核7(80)" "80" "$(cat "$MOCK_STATE/affinity/4242")"
+check_eq "rules 模式: UnityGfxDeviceW 大核6(40)" "40" "$(cat "$MOCK_STATE/affinity/4243")"
+check_eq "rules 模式: Worker Thread 小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4244")"
+check_eq "rules 模式: binder 全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/4247")"
+check_contains "rules 模式: 摘要旧格式" "线程调度: 已启用（4 条规则 / 1 个应用，当前绑定 5 个线程）" "$OUT"
+run_alt "$TMP/profiles-rules" thread
+check_contains "rules 模式: thread 显示固定规则" "模式: 固定规则（按线程名）" "$OUT"
+check_eq "rules 模式: 无采样文件" 0 "$([ -f "$SCHED_HOME/state/thread_sample" ] && echo 1 || echo 0)"
+run mode normal
+check_eq "rules 模式: 离开恢复 UnityMain=ff" "ff" "$(cat "$MOCK_STATE/affinity/4242")"
+teardown_game_proc
+
+# ---- 2e. 纯自动选核：THREAD_RULES_FILE=none（不加载固定规则） ----
+setup_auto_proc
+mock_total 300000
+run_alt "$TMP/profiles-norules" mode gaming
+check_eq "纯自动: 退出码" 0 "$LAST_RC"
+check_contains "纯自动: 摘要不含固定规则" "线程调度: 已启用（自动选核 · 前台 com.example.game，当前绑定 4 个线程）" "$OUT"
+run thread
+check_contains "纯自动: 规则文件未使用" "规则文件: 未使用（纯自动选核）" "$OUT"
+check_contains "纯自动: 规则无" "规则: 无（纯自动选核）" "$OUT"
+run json
+check_contains "纯自动: json rules=0" '"rules":0,"apps":[],"applied":4,"target":"com.example.game"' "$OUT"
+run mode normal
+teardown_auto_proc
+
+# ---- 2f. 审查补丁回归：top-app 门控 / 瞬发短命 / comm 重置 / tid 复用 / 规则优先 / 兼容 ----
+set_task_cg() { # tid cgroup内容（\n 可多行）
+  mkdir -p "$TMP/proc/5000/task/$1"
+  printf '%b\n' "$2" > "$TMP/proc/5000/task/$1/cgroup"
+}
+
+# 2f-1 门控：进程级 background → MAIN/RENDER 不上大核；线程级多行 top-app 优先
+setup_auto_proc; mock_total 410000
+printf '4:cpuset:/background\n' > "$TMP/proc/5000/cgroup"
+run_alt "$TMP/profiles-norules" mode gaming
+check_eq "门控: background 的 MAIN 不上大核" "3f" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "门控: background 的 RENDER 不上大核" "3f" "$(cat "$MOCK_STATE/affinity/5002")"
+set_task_cg 5003 '0::/background\n4:cpuset:/top-app'
+mock_total 411600; set_auto_thread 5003 "Loader" 100 0; run_alt "$TMP/profiles-norules" thread apply
+mock_total 413200; set_auto_thread 5003 "Loader" 200 0; run_alt "$TMP/profiles-norules" thread apply
+mock_total 414800; set_auto_thread 5003 "Loader" 300 0; run_alt "$TMP/profiles-norules" thread apply
+mock_total 416400; set_auto_thread 5003 "Loader" 400 0; run_alt "$TMP/profiles-norules" thread apply
+check_eq "门控: 多行 cgroup(cpuset 第二行) 仍识别 top-app" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
+run_alt "$TMP/profiles-norules" mode normal
+
+# 2f-2 门控：/top-app2 不算 top-app
+setup_auto_proc; mock_total 420000
+printf '4:cpuset:/top-app\n' > "$TMP/proc/5000/cgroup"
+set_task_cg 5003 '4:cpuset:/top-app2'
+run_alt "$TMP/profiles-norules" mode gaming
+mock_total 421600; set_auto_thread 5003 "Loader" 100 0; run_alt "$TMP/profiles-norules" thread apply
+mock_total 423200; set_auto_thread 5003 "Loader" 200 0; run_alt "$TMP/profiles-norules" thread apply
+mock_total 424800; set_auto_thread 5003 "Loader" 300 0; run_alt "$TMP/profiles-norules" thread apply
+mock_total 426400; set_auto_thread 5003 "Loader" 400 0; run_alt "$TMP/profiles-norules" thread apply
+check_eq "门控: /top-app2 不算 top-app" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+run_alt "$TMP/profiles-norules" mode normal
+
+# 2f-3 门控降级：cgroup 不可读 → oom_score_adj 复核
+setup_auto_proc; mock_total 430000
+rm -rf "$TMP/proc/5000/task"/*/cgroup; rm -f "$TMP/proc/5000/cgroup"
+printf '200' > "$TMP/proc/5000/oom_score_adj"
+run_alt "$TMP/profiles-norules" mode gaming
+check_eq "门控: 不可读 + oom_score_adj=200 不上大核" "3f" "$(cat "$MOCK_STATE/affinity/5000")"
+run_alt "$TMP/profiles-norules" mode normal
+printf '0' > "$TMP/proc/5000/oom_score_adj"
+run_alt "$TMP/profiles-norules" mode gaming
+check_eq "门控: 不可读 + oom_score_adj=0 允许上大核" "80" "$(cat "$MOCK_STATE/affinity/5000")"
+run_alt "$TMP/profiles-norules" mode normal
+teardown_auto_proc
+
+# 2f-4 短命线程撑不满 3 窗不升；瞬发（中间掉窗清零）不升
+setup_auto_proc; mock_total 440000
+export THREAD_NOW=1700001000
+run_alt "$TMP/profiles-norules" mode gaming
+mkdir -p "$TMP/proc/5000/task/5005"
+printf 'Ghost\n' > "$TMP/proc/5000/task/5005/comm"
+printf '5005 (Ghost) S 1 1 0 0 0 0 0 0 0 0 100 0 0 0 0\n' > "$TMP/proc/5000/task/5005/stat"
+mock_total 441600; run_alt "$TMP/profiles-norules" thread apply
+printf '5005 (Ghost) S 1 1 0 0 0 0 0 0 0 0 200 0 0 0 0\n' > "$TMP/proc/5000/task/5005/stat"
+mock_total 443200; run_alt "$TMP/profiles-norules" thread apply
+rm -rf "$TMP/proc/5000/task/5005"
+mock_total 444800; run_alt "$TMP/profiles-norules" thread apply
+check_eq "短命: sample 无 5005" 0 "$(grep -c '^5005|' "$SCHED_HOME/state/thread_sample" 2>/dev/null || true)"
+check_eq "短命: applied 无 5005" 0 "$(grep -c '^5005|' "$SCHED_HOME/state/thread_applied" 2>/dev/null || true)"
+set_auto_thread 5006 "Burst" 180 0; mock_total 446400; run_alt "$TMP/profiles-norules" thread apply
+set_auto_thread 5006 "Burst" 180 0; mock_total 448000; run_alt "$TMP/profiles-norules" thread apply
+set_auto_thread 5006 "Burst" 360 0; mock_total 449600; run_alt "$TMP/profiles-norules" thread apply
+set_auto_thread 5006 "Burst" 540 0; mock_total 451200; run_alt "$TMP/profiles-norules" thread apply
+check_eq "瞬发: 高-低-高-高 不升大核" "3f" "$(cat "$MOCK_STATE/affinity/5006")"
+run_alt "$TMP/profiles-norules" mode normal
+
+# 2f-5 线程名变化（comm 变化）重置窗口计数
+setup_auto_proc; mock_total 460000
+export THREAD_NOW=1700002000
+run_alt "$TMP/profiles-norules" mode gaming
+set_auto_thread 5003 "Loader" 100 0; mock_total 461600; run_alt "$TMP/profiles-norules" thread apply
+set_auto_thread 5003 "Loader" 200 0; mock_total 463200; run_alt "$TMP/profiles-norules" thread apply
+set_auto_thread 5003 "Loader2" 300 0; mock_total 464800; run_alt "$TMP/profiles-norules" thread apply
+check_eq "comm 变化: 不立即升 c0" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+check_contains "comm 变化: 窗口计数重置为 1" "Loader2|UNKNOWN|1|" "$(grep '^5003|' "$SCHED_HOME/state/thread_sample")"
+run_alt "$TMP/profiles-norules" mode normal
+teardown_auto_proc
+
+# 2f-6 规则优先：规则 80 的 UNKNOWN 线程不被角色/动态改写
+setup_auto_proc; mock_total 470000
+mkdir -p "$SCHED_HOME/conf"
+printf 'com.example.game{Loader}=7\ncom.example.game=little\n' > "$SCHED_HOME/conf/threads.conf"
+export THREAD_NOW=1700002500
+run mode gaming
+check_eq "规则优先: Loader=规则80" "80" "$(cat "$MOCK_STATE/affinity/5003")"
+set_auto_thread 5003 "Loader" 100 0; mock_total 471600; run thread apply
+set_auto_thread 5003 "Loader" 200 0; mock_total 473200; run thread apply
+set_auto_thread 5003 "Loader" 300 0; mock_total 474800; run thread apply
+check_eq "规则优先: 高占用后仍 80" "80" "$(cat "$MOCK_STATE/affinity/5003")"
+check_eq "规则优先: 不产生动态待确认" 0 "$([ -f "$SCHED_HOME/state/thread_pending" ] && echo 1 || echo 0)"
+rm -f "$SCHED_HOME/conf/threads.conf"
+run mode normal
+teardown_auto_proc
+
+# 2f-7 兼容：旧 6 字段 thread_active + 旧 4 字段 thread_sample
+setup_auto_proc; mock_total 490000
+export THREAD_NOW=1700003000
+printf 'auto|-|2|5|2|1' > "$SCHED_HOME/state/thread_active"
+printf '490000|com.example.game|1\n5000|0|0|UnityMain\n5002|0|0|RenderThread\n5003|0|0|Loader\n' > "$SCHED_HOME/state/thread_sample"
+run thread apply
+check_eq "旧格式兼容: 首轮退出码" 0 "$LAST_RC"
+run thread apply
+check_eq "旧格式兼容: 次轮退出码" 0 "$LAST_RC"
+check_eq "旧格式兼容: MAIN 80" "80" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "旧格式兼容: RENDER 40" "40" "$(cat "$MOCK_STATE/affinity/5002")"
+run thread
+check_contains "旧 active 缺字段走默认" "动态 3窗/单窗≥25%/均值≥35%" "$OUT"
+run mode normal
+teardown_auto_proc
+unset THREAD_NOW
+
+# 2f-8 tid 复用不继承旧计数（同一 shell 进程内连续多轮，模拟 daemon 常驻）
+setup_auto_proc; mock_total 500000
+export THREAD_NOW=1700004000
+run_alt "$TMP/profiles-norules" mode gaming
+printf '500000|com.example.game|1\n5003|0|0|Loader\n' > "$SCHED_HOME/state/thread_sample"
+_inproc_out=$(SCHED_ROOT="$ROOT" sh -c '
+  . "$SCHED_ROOT/lib/common.sh"; . "$SCHED_ROOT/lib/cpu.sh"; . "$SCHED_ROOT/lib/cpuset.sh"; . "$SCHED_ROOT/lib/threads.sh"; . "$SCHED_ROOT/lib/app.sh"
+  thread_active_parse || exit 1
+  P="$SCHED_PROC"
+  printf "cpu 501600 0 0 0 0 0 0 0 0 0\n" > "$P/stat"
+  printf "5003 (Loader) S 1 1 0 0 0 0 0 0 0 0 100 0 0 0 0\n" > "$P/5000/task/5003/stat"
+  thread_auto_cycle 0
+  rm -rf "$P/5000/task/5003"
+  printf "cpu 503200 0 0 0 0 0 0 0 0 0\n" > "$P/stat"
+  thread_auto_cycle 0
+  mkdir -p "$P/5000/task/5003"
+  printf "Loader\n" > "$P/5000/task/5003/comm"
+  printf "5003 (Loader) S 1 1 0 0 0 0 0 0 0 0 200 0 0 0 0\n" > "$P/5000/task/5003/stat"
+  printf "cpu 504800 0 0 0 0 0 0 0 0 0\n" > "$P/stat"
+  thread_auto_cycle 0
+  printf "5003 (Loader) S 1 1 0 0 0 0 0 0 0 0 300 0 0 0 0\n" > "$P/5000/task/5003/stat"
+  printf "cpu 506400 0 0 0 0 0 0 0 0 0\n" > "$P/stat"
+  thread_auto_cycle 0
+  grep "^5003|" "$STATE_THREAD_SAMPLE"
+' 2>&1)
+check_contains "tid 复用: 窗口计数不继承旧值" "Loader|UNKNOWN|1|50|0|0" "$_inproc_out"
+check_eq "tid 复用: 未误升大核" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
+run_alt "$TMP/profiles-norules" mode normal
+teardown_auto_proc
+
+check_contains "daemon 线程启用 1s 轮询" 'if [ -f "$STATE_THREAD_ACTIVE" ]; then' "$(cat "$ROOT/daemon.sh")"
 
 # ---- 3. benchmark ----
 run mode benchmark
@@ -935,7 +1266,7 @@ check_contains "json powersave 刷新率 60" '"refresh":"60","touch":"normal","v
 check_contains "json gaming cpuset 配置" '"cpuset":{"enabled":true,"top_app":"big","ui":"little:0-3","foreground":"little:0-3","background":"little:4-5","system_background":"little:4-5","restricted":"little:4-5"}' "$OUT"
 check_contains "json cpuset 当前值" '"cpuset":{"top-app":"0-7"' "$OUT"
 check_contains "json 线程规则未启用" '"thread":{"enabled":false' "$OUT"
-check_contains "json 线程规则空计数" '"rules":0,"apps":[],"applied":0}' "$OUT"
+check_contains "json 线程规则空计数" '"rules":0,"apps":[],"applied":0,"target":""}' "$OUT"
 check_contains "json benchmark 小核锁定" '"little":{"governor":"performance","min":1800000,"max":1800000,"up_limit":"","down_limit":"","hispeed":0,"boost":""}' "$OUT"
 check_contains "json benchmark gpu force" '"gpu":{"governor":"performance","min":700000000,"max":700000000,"adrenoboost":"3","force_on":true}' "$OUT"
 check_contains "json benchmark 超时" '"benchmark_timeout":600' "$OUT"
@@ -992,6 +1323,13 @@ check_eq "无 cpuset: GPU 照常(700000000)" 700000000 "$(cat "$GPU/devfreq/max_
 check_not_contains "无 cpuset: 摘要不出现线程亲和性行" "线程亲和性:" "$OUT"
 run mode normal
 mv "$SCHED_DEV_ROOT/cpuset.bak" "$SCHED_DEV_ROOT/cpuset"
+
+# ---- 14. WebUI 更新检查静态检查（无服务器，直连 GitHub 公开接口）----
+_web=$(cat "$ROOT/magisk/webroot/index.html")
+check_contains "WebUI 含检查更新按钮" 'id="upd-check"' "$_web"
+check_contains "WebUI 直连 GitHub Release 接口" 'api.github.com/repos/' "$_web"
+check_contains "WebUI 备用源 jsDelivr module.prop" 'cdn.jsdelivr.net/gh/' "$_web"
+check_contains "WebUI 外部链接仅允许本仓库" 'hao553\/Fnn\/' "$_web"
 
 echo
 echo "==== 测试结果: PASS=$PASS FAIL=$FAIL ===="
