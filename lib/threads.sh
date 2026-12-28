@@ -99,8 +99,8 @@ thread_load_rules() {
     case "$_pkg" in ''|*[!A-Za-z0-9_.]*)
       log "WARN 线程规则包名非法: $_line"; continue ;;
     esac
-    # 线程名只允许字母数字、下划线、空格与 * ? -，避免 eval / case 注入
-    case "$_thr" in *[!A-Za-z0-9_\ *?-]*)
+    # 线程名只允许字母数字、下划线、空格、冒号（binder:*）与 * ? -，避免 eval / case 注入
+    case "$_thr" in *[!A-Za-z0-9_\ *?:-]*)
       log "WARN 线程名含不支持字符: $_line"; continue ;;
     esac
     case "$_rhs" in ''|*[!A-Za-z0-9_:,-]*)

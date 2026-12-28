@@ -10,7 +10,7 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 
 项目长期面向**骁龙 4 系 / 6 系（Adreno GPU + kgsl 驱动）**，首个适配的是**骁龙 4 Gen 1（SM4375）**；平台描述独立成文件，后续加新 SoC 只需要复制一个文件。
 
-> 当前版本 **v1.0.2**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **390 项断言**（`tests/run-tests.sh`）+ 页面端到端交互验证（含四模式按钮、游戏描述、状态页线程亲和性与线程规则展示），
+> 当前版本 **v1.0.3**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **400 项断言**（`tests/run-tests.sh`）+ 页面端到端交互验证（含四模式按钮、游戏描述、状态页线程亲和性与线程规则展示），
 > 还没有在真机上验证过——第一次上真机请先看「排障」一节。
 
 **适配 / 测试机型：红米 Note 12 5G（Redmi Note 12 5G）**
@@ -28,6 +28,13 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 
 - **类 fas-rs 的动态调度**（按负载 / 帧率自动调频，作为「自动模式」挂到现有守护进程）仍在构思，未动工。
 - 继续补充骁龙 4 系 / 6 系其他 SoC 的平台文件；GPU 频点、cpuset 核数与内存容量会先做自适应，减少逐机型写死。
+
+## v1.0.3 更新摘要
+
+- **按实测线程负载重排默认规则**（`profiles/threads.conf`，使命召唤手游）：`UnityMain`（主线程，峰值 85.9%）独占大核 **7**（mask `80`），`UnityGfxDeviceW`（渲染设备线程，峰值 58.6%）独占大核 **6**（mask `40`），两个重线程不再共享同一对大核、消除互相抢核；`binder:*` 保持全核（mask `ff`）；其余线程（`Worker Thread`、`NativeThread`、`AGCThread`、`AudioTrack`、`HeapTaskDaemon`、`RenderThread`、`VKSharedThread`、`Thread-122/95`、加载等）全部落小核 `0-5`（mask `3f`）；
+- 线程名白名单放宽支持冒号，可写 `binder:*` 这类线程名规则；`web.awk` 的规则统计与白名单同步更新；
+- 回归测试扩到 **400 项断言**（新增 binder 线程 mock 与独占核心断言）；README 与接续摘要同步；
+- 其余功能与 v1.0.2 一致（线程规则启用时 `top-app` 放开为 `all`、守护进程每 2 秒轮询补绑、退出/`restore` 恢复全核等）。
 
 ## v1.0.2 更新摘要
 
@@ -149,7 +156,7 @@ Fnn/
 ├── tools/
 │   ├── build-magisk.sh    # 打 zip
 │   └── app-labels/AppLabels.java # 应用名 dex 源码（用 d8 编译后替换 bin/app-labels.jar）
-├── tests/run-tests.sh     # 模拟 sysfs 测试（390 项断言）
+├── tests/run-tests.sh     # 模拟 sysfs 测试（400 项断言）
 ├── screenshots/           # WebUI 四页签参考截图（不进 zip）
 └── dist/                  # 打包产物
 ```
@@ -159,7 +166,7 @@ Fnn/
 ### 方式 A：Magisk 刷入（推荐）
 
 1. 手机已 Root 并装好 Magisk / KernelSU / APatch；
-2. 把 `dist/Fnn-v1.0.2.zip` 刷入，重启；
+2. 把 `dist/Fnn-v1.0.3.zip` 刷入，重启；
 3. 开机会自动 `init`（抓基线）+ 进入 `normal` 模式 + 拉起守护进程；
 4. **打开控制面板**：KernelSU / APatch 在模块页点「打开 / 操作」即可进 WebUI；原生 Magisk 没有自带 WebView，
    用 KsuWebUI 或 MMRL 选中本模块打开同一个页面（详见下文「内置 WebUI 控制面板」）；
@@ -220,7 +227,7 @@ sched daemon                                         # 前台跑守护（调试�
 | 刷新率 | max（最高可用，如 120Hz） | 60Hz | max | max |
 | 触控采样率 | normal（默认值） | normal（默认值） | max（最高） | max（最高） |
 | 内存 vm | 全部保持系统默认 | 全部保持系统默认 | swappiness 60；dirty_ratio 15 / dirty_background_ratio 5；回写 300cs / 过期 2000cs；vfs_cache_pressure 120 | swappiness 20；dirty_ratio 10 / dirty_background_ratio 3；回写 200cs / 过期 1000cs；vfs_cache_pressure 150 |
-| 线程亲和性 | 游戏模式下线程规则优先：命中的线程绑到指定核（默认 COD 的 `UnityMain` / `UnityGfxDeviceW` → 大核 `6-7`，其余线程 → 小核 `0-5`），同时 `top-app` 放开为 `0-7`；无 `taskset` / 无规则文件时回退 cpuset 分组（`top-app` → 大核、`ui`/`foreground` → 小核 `0-3`、后台 → 小核 `4-5`）；其他模式恢复基线 |
+| 线程亲和性 | 游戏模式下线程规则优先：命中的线程绑到指定核（默认 COD 的 `UnityMain` 独占大核 `7`、`UnityGfxDeviceW` 独占大核 `6`、`binder:*` 全核、其余线程 → 小核 `0-5`），同时 `top-app` 放开为 `0-7`；无 `taskset` / 无规则文件时回退 cpuset 分组（`top-app` → 大核、`ui`/`foreground` → 小核 `0-3`、后台 → 小核 `4-5`）；其他模式恢复基线 |
 | 自动回退 | — | — | — | 600 秒后回 normal |
 
 **线程亲和性（cpuset，仅 gaming）配置**（`profiles/gaming.conf`）：
@@ -249,14 +256,15 @@ CPUSET_RESTRICTED="little:4-5"
 THREAD_ENABLED=1
 THREAD_RULES_FILE="threads.conf"
 
-# profiles/threads.conf（默认内置使命召唤手游规则）
-com.tencent.tmgp.cod{UnityMain}=big
-com.tencent.tmgp.cod{UnityGfxDeviceW}=big
-com.tencent.tmgp.cod=little
+# profiles/threads.conf（默认内置使命召唤手游规则：按实测负载分核）
+com.tencent.tmgp.cod{UnityMain}=7          # 主线程（69.5%/85.9%）独占大核 7 → 80
+com.tencent.tmgp.cod{UnityGfxDeviceW}=6    # 渲染设备线程（43.7%/58.6%）独占大核 6 → 40
+com.tencent.tmgp.cod{binder:*}=all         # Binder 通信保持全核 → ff
+com.tencent.tmgp.cod=little                # 其余线程落小核 0-5 → 3f
 ```
 
-- 语法：`包名{线程名}=核心表达式` 是线程级规则；`包名=核心表达式` 是该包其他线程的默认规则。线程名可用 `*` / `?` 通配（如 `Unity*`），线程级规则优先于包默认规则；
-- 核心表达式与 cpuset 相同：`big` / `little` / `little:0-3` / `big:0` / `all` / `0-3,6-7` / 逗号组合；实际写入时换算成 `taskset` 十六进制位图（4 Gen 1 上小核 `0-5` = `3f`、大核 `6-7` = `c0`、全核 `0-7` = `ff`），全核掩码由 cpufreq `related_cpus` 探测，探测失败退回 `ff`；
+- 语法：`包名{线程名}=核心表达式` 是线程级规则；`包名=核心表达式` 是该包其他线程的默认规则。线程名可用 `*` / `?` 通配（如 `Unity*`、`binder:*`），线程级规则优先于包默认规则；
+- 核心表达式与 cpuset 相同：`big` / `little` / `little:0-3` / `big:0` / `all` / `0-3,6-7` / 逗号组合；实际写入时换算成 `taskset` 十六进制位图（4 Gen 1 上小核 `0-5` = `3f`、大核 `6-7` = `c0`、大核 `6` = `40`、大核 `7` = `80`、全核 `0-7` = `ff`），全核掩码由 cpufreq `related_cpus` 探测，探测失败退回 `ff`；
 - 规则文件优先读 `$SCHED_HOME/conf/threads.conf`，不存在则用模块自带 `profiles/threads.conf`，模块更新不会覆盖你的自定义规则；`THREAD_RULES_FILE` 也可以写绝对路径或文件名；
 - 查找游戏进程：先用 `pidof`，不可用时扫描 `/proc/*/cmdline`；读取 `/proc/<pid>/task/*/comm` 逐个线程匹配，`taskset -p <掩码> <tid>` 绑定；已绑定的记录在 `state/thread_applied`（每行 `tid|掩码|线程名`）；
 - 守护进程每 2 秒轮询一次（每 15 轮强制重写），游戏运行中新出现的线程会自动补绑，已退出或改名的线程恢复全核；切离 gaming / 关闭模块 / `sched restore` 时全部恢复全核并清理状态文件；
@@ -495,7 +503,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 - 跑分模式：默认 600 秒回退；`--no-timeout` 可以关掉这次的回退；
 - 游戏模式线程亲和性没生效 / 想确认落点：`sched detect` 看 `cpuset:` 段（根路径与各组当前 `cpus` 与基线），或看模式摘要里的「线程亲和性」行；`/dev/cpuset` 不存在或节点不可写会记一条 WARN 并跳过，调频不受影响；如果游戏反而更卡，把 `gaming.conf` 的 `CPUSET_TOP_APP` 改成 `"big,little:0-3"` 或 `CPUSET_ENABLED=0` 后重新 `sched mode gaming`；
 - 线程规则没生效 / 想确认绑定：先 `sched thread` 看规则文件、目标进程与已绑定线程；再 `sched detect` 看 `cpuset:` 与线程规则段；也可直接 `taskset -p <pid>` 或 `cat /proc/<pid>/task/*/comm` 对照；没绑定上常见原因：`/system/bin/taskset` 不存在（`which taskset` 确认）、`pidof` 不可用且 `/proc` 扫描不到（看是否包名写错）、线程名与规则不一致（Android 线程名限 15 字符，超长会被截断，可 `sched thread` 看实际线程名后再改规则）；`sched mode gaming` 后 `top-app` 应是 `0-7`、游戏退出后恢复为全核；
-- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.0.2）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
+- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.0.3）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
 
 ## 测试
 
@@ -508,10 +516,10 @@ sh tests/run-tests.sh
 刷新率与触控的 `off` / `on` 开关及配置层 `REFRESH_ENABLED=0` / `TOUCH_ENABLED=0`、
 `mem` 与 `detect` 的内存展示、`restore` 基线（含 vm 参数与 cpuset）、内置调度（不修改 fas-rs / Uperf 文件、摘要不含 delegate）、
 线程亲和性（cpuset 表达式解析、gaming 六个组写入值、normal/powersave/benchmark 不启用、切离 gaming 恢复基线、restore 恢复并删除基线、guard.spec 含 cpuset、无 cpuset 目录时降级）、
-线程级绑核（掩码换算 `c0` / `3f` / `ff`、默认规则下 `UnityMain` / `UnityGfxDeviceW` 绑大核、其余线程绑小核、`thread_applied` 4 行、`sched thread` 输出、`conf/threads.conf` 覆盖与 `Unity*` 通配、无游戏进程不报错、守护进程运行中新建线程自动补绑、切 benchmark / restore / daemon 恢复全核并清理状态、`json` 的 `thread` 对象）、
+线程级绑核（掩码换算 `80` / `40` / `3f` / `ff`、默认规则下 `UnityMain` 独占大核 7、`UnityGfxDeviceW` 独占大核 6、`binder:*` 全核、其余线程落小核、`thread_applied` 5 行、`sched thread` 输出、`conf/threads.conf` 覆盖与 `Unity*` 通配、无游戏进程不报错、守护进程运行中新建线程自动补绑、切 benchmark / restore / daemon 恢复全核并清理状态、`json` 的 `thread` 对象）、
 守护进程的外部切模式、跑分超时回退（含切回 normal 后 vm 还原）、
 应用独立模式（规则校验/列表、`app scan` 扫描用户应用 / 缓存复用 / `--force` 重扫、扫描后默认补齐普通规则、应用名缓存与无重复抓取、`app del` 对用户应用重置普通、`app clear` 重置为普通、进入映射 App 自动切模式、离开恢复、手动切全局模式后暂停接管 / 回普通应用不被切回 / 改规则与 `app on` 恢复接管、`app off/on` 开关、`app fg`、`--no-lock` 不写锁定）、
-`sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、`thread` 对象（启用 / 规则数 / 应用 / 已绑定数 / 未启用状态）、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）。当前 **390 项断言**全部通过（Linux 的 `dash`）。
+`sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、`thread` 对象（启用 / 规则数 / 应用 / 已绑定数 / 未启用状态）、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）。当前 **400 项断言**全部通过（Linux 的 `dash`）。
 
 页面另做过端到端交互验证：本地起 `http.server` 注入模拟 `window.ksu`（把 `exec` 转给 `sh -c` 执行真实 `sched`），
 用 Playwright 依次点过四个页签的交互（四按钮模式切换、点击游戏发出 `mode gaming` 且描述出现「线程亲和性：前台重负载 大核、前台 小核 0-3、后台 小核 4-5」、状态页显示当前线程亲和性行、点省电发出 `mode powersave`、应用页自动扫描用户应用并显示中文应用名、行内与添加下拉均含普通/省电/游戏/跑分、改模式、全部重置为普通二次确认、刷新率/触控开关与档位、恢复基线二次确认、轮询刷新），无控制台报错。

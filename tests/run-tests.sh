@@ -272,24 +272,26 @@ EOF
 
 chmod +x "$TMP/bin/"*
 
-# 模拟使命召唤手游进程及其线程（UnityMain / UnityGfxDeviceW / Worker Thread / Thread-122）
+# 模拟使命召唤手游进程及其线程（UnityMain / UnityGfxDeviceW / Worker Thread / Thread-122 / binder）
 setup_game_proc() {
   mkdir -p "$TMP/proc/4242/task/4242" "$TMP/proc/4242/task/4243" \
-           "$TMP/proc/4242/task/4244" "$TMP/proc/4242/task/4245"
-  for _t in 4242 4243 4244 4245; do
+           "$TMP/proc/4242/task/4244" "$TMP/proc/4242/task/4245" \
+           "$TMP/proc/4242/task/4247"
+  for _t in 4242 4243 4244 4245 4247; do
     mkdir -p "$TMP/proc/$_t"
   done
   printf 'UnityMain\n'        > "$TMP/proc/4242/task/4242/comm"
   printf 'UnityGfxDeviceW\n'  > "$TMP/proc/4242/task/4243/comm"
   printf 'Worker Thread\n'    > "$TMP/proc/4242/task/4244/comm"
   printf 'Thread-122\n'       > "$TMP/proc/4242/task/4245/comm"
+  printf 'binder:4242_1\n'    > "$TMP/proc/4242/task/4247/comm"
   mkdir -p "$MOCK_STATE"
   printf '4242' > "$MOCK_STATE/pids_com.tencent.tmgp.cod"
 }
 
 teardown_game_proc() {
   rm -f "$MOCK_STATE/pids_com.tencent.tmgp.cod"
-  rm -rf "$TMP/proc/4242" "$TMP/proc/4243" "$TMP/proc/4244" "$TMP/proc/4245" "$TMP/proc/4246"
+  rm -rf "$TMP/proc/4242" "$TMP/proc/4243" "$TMP/proc/4244" "$TMP/proc/4245" "$TMP/proc/4246" "$TMP/proc/4247"
 }
 
 # ================= 用例 =================
@@ -408,32 +410,39 @@ check_eq "gaming cpuset 根节点不动(0-7)" "0-7" "$(cat "$SCHED_DEV_ROOT/cpus
 check_eq "gaming cpuset 基线已保存" "1" "$([ -s "$SCHED_HOME/state/cpuset_baseline" ] && echo 1 || echo 0)"
 check_contains "gaming 摘要含线程亲和性" "线程亲和性: top-app=0-7" "$OUT"
 check_contains "gaming 摘要含 foreground=0-3" "foreground=0-3" "$OUT"
-check_contains "gaming 摘要含线程规则" "线程规则: 已启用（3 条规则 / 1 个应用，当前绑定 0 个线程）" "$OUT"
+check_contains "gaming 摘要含线程规则" "线程规则: 已启用（4 条规则 / 1 个应用，当前绑定 0 个线程）" "$OUT"
 
-# ---- 2b. 线程规则：按线程名绑核 ----
+# ---- 2b. 线程规则：按线程名绑核（UnityMain 独占大核7、UnityGfxDeviceW 独占大核6、其余小核） ----
 setup_game_proc
 run mode gaming
 check_eq "线程规则: 退出码" 0 "$LAST_RC"
-check_eq "线程规则: UnityMain→大核(c0)" "c0" "$(cat "$MOCK_STATE/affinity/4242")"
-check_eq "线程规则: UnityGfxDeviceW→大核(c0)" "c0" "$(cat "$MOCK_STATE/affinity/4243")"
+check_eq "线程规则: UnityMain→大核7(80)" "80" "$(cat "$MOCK_STATE/affinity/4242")"
+check_eq "线程规则: UnityGfxDeviceW→大核6(40)" "40" "$(cat "$MOCK_STATE/affinity/4243")"
 check_eq "线程规则: Worker Thread→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4244")"
 check_eq "线程规则: Thread-122→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4245")"
-check_contains "线程规则: 状态记录 UnityMain" "4242|c0|UnityMain" "$(cat "$SCHED_HOME/state/thread_applied")"
+check_eq "线程规则: binder→全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/4247")"
+check_contains "线程规则: 状态记录 UnityMain" "4242|80|UnityMain" "$(cat "$SCHED_HOME/state/thread_applied")"
+check_contains "线程规则: 状态记录 UnityGfxDeviceW" "4243|40|UnityGfxDeviceW" "$(cat "$SCHED_HOME/state/thread_applied")"
 check_contains "线程规则: 状态记录 Worker Thread" "4244|3f|Worker Thread" "$(cat "$SCHED_HOME/state/thread_applied")"
-check_eq "线程规则: 状态文件 4 行" 4 "$(wc -l < "$SCHED_HOME/state/thread_applied" | tr -d ' ')"
-check_contains "线程规则: 摘要显示已绑定 4 个" "线程规则: 已启用（3 条规则 / 1 个应用，当前绑定 4 个线程）" "$OUT"
+check_contains "线程规则: 状态记录 binder" "4247|ff|binder:4242_1" "$(cat "$SCHED_HOME/state/thread_applied")"
+check_eq "线程规则: 状态文件 5 行" 5 "$(wc -l < "$SCHED_HOME/state/thread_applied" | tr -d ' ')"
+check_contains "线程规则: 摘要显示已绑定 5 个" "线程规则: 已启用（4 条规则 / 1 个应用，当前绑定 5 个线程）" "$OUT"
 run thread
 check_eq "thread 命令退出码" 0 "$LAST_RC"
 check_contains "thread 输出已启用" "状态: 已启用（当前模式 gaming）" "$OUT"
-check_contains "thread 输出规则 3 条" "规则 (3):" "$OUT"
-check_contains "thread 输出 UnityMain 规则" "com.tencent.tmgp.cod{UnityMain} = big (mask c0)" "$OUT"
+check_contains "thread 输出规则 4 条" "规则 (4):" "$OUT"
+check_contains "thread 输出 UnityMain 规则" "com.tencent.tmgp.cod{UnityMain} = 7 (mask 80)" "$OUT"
+check_contains "thread 输出 UnityGfxDeviceW 规则" "com.tencent.tmgp.cod{UnityGfxDeviceW} = 6 (mask 40)" "$OUT"
+check_contains "thread 输出 binder 规则" "com.tencent.tmgp.cod{binder:*} = all (mask ff)" "$OUT"
 check_contains "thread 输出默认规则" "com.tencent.tmgp.cod = little (mask 3f)" "$OUT"
 check_contains "thread 输出目标进程" "目标进程: 4242" "$OUT"
-check_contains "thread 输出已绑定 4 个线程" "已绑定线程 (4):" "$OUT"
-check_contains "thread 输出绑定明细" "tid=4242  mask=c0  UnityMain" "$OUT"
+check_contains "thread 输出已绑定 5 个线程" "已绑定线程 (5):" "$OUT"
+check_contains "thread 输出绑定明细 UnityMain" "tid=4242  mask=80  UnityMain" "$OUT"
+check_contains "thread 输出绑定明细 UnityGfxDeviceW" "tid=4243  mask=40  UnityGfxDeviceW" "$OUT"
+check_contains "thread 输出绑定明细 binder" "tid=4247  mask=ff  binder:4242_1" "$OUT"
 run json
 check_contains "json 线程规则已启用" '"thread":{"enabled":true' "$OUT"
-check_contains "json 线程规则计数" '"rules":3,"apps":["com.tencent.tmgp.cod"],"applied":4}' "$OUT"
+check_contains "json 线程规则计数" '"rules":4,"apps":["com.tencent.tmgp.cod"],"applied":5}' "$OUT"
 check_contains "json 线程规则激活时 cpuset top-app=0-7" '"cpuset":{"top-app":"0-7"' "$OUT"
 
 # 用户覆盖：conf/threads.conf 优先，线程名支持通配符
@@ -446,6 +455,7 @@ check_eq "线程规则覆盖: 退出码" 0 "$LAST_RC"
 check_eq "线程规则覆盖: 通配符 UnityMain→c0" "c0" "$(cat "$MOCK_STATE/affinity/4242")"
 check_eq "线程规则覆盖: 通配符 UnityGfxDeviceW→c0" "c0" "$(cat "$MOCK_STATE/affinity/4243")"
 check_eq "线程规则覆盖: 其它线程→3f" "3f" "$(cat "$MOCK_STATE/affinity/4244")"
+check_eq "线程规则覆盖: binder 落默认规则 3f" "3f" "$(cat "$MOCK_STATE/affinity/4247")"
 run thread
 check_contains "线程规则覆盖: 使用 conf/threads.conf" "规则文件: $SCHED_HOME/conf/threads.conf" "$OUT"
 check_contains "线程规则覆盖: 规则 2 条" "规则 (2):" "$OUT"
@@ -457,6 +467,7 @@ check_not_contains "离开 gaming: 摘要不再出现线程规则" "线程规则
 check_eq "离开 gaming: UnityMain 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4242")"
 check_eq "离开 gaming: UnityGfxDeviceW 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4243")"
 check_eq "离开 gaming: Worker Thread 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4244")"
+check_eq "离开 gaming: binder 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4247")"
 check_eq "离开 gaming: 清理 thread_applied" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
 check_eq "离开 gaming: 清理 thread_active" 0 "$([ -f "$SCHED_HOME/state/thread_active" ] && echo 1 || echo 0)"
 teardown_game_proc
@@ -606,8 +617,8 @@ run mode benchmark
 setup_game_proc
 run mode gaming
 check_eq "restore 前 cpuset top-app=gaming 值" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
-check_eq "restore 前线程已绑定(UnityMain=c0)" "c0" "$(cat "$MOCK_STATE/affinity/4242")"
-check_contains "restore 前存在线程绑定记录" "4242|c0|UnityMain" "$(cat "$SCHED_HOME/state/thread_applied")"
+check_eq "restore 前线程已绑定(UnityMain=80)" "80" "$(cat "$MOCK_STATE/affinity/4242")"
+check_contains "restore 前存在线程绑定记录" "4242|80|UnityMain" "$(cat "$SCHED_HOME/state/thread_applied")"
 run restore
 check_eq "restore 恢复线程 UnityMain=ff" "ff" "$(cat "$MOCK_STATE/affinity/4242")"
 check_eq "restore 恢复线程 Worker Thread=ff" "ff" "$(cat "$MOCK_STATE/affinity/4244")"
@@ -701,9 +712,10 @@ check_eq "daemon: CPU 跟着变(gaming policy0 max)" 1800000 "$(cat "$P0/scaling
 check_eq "daemon: cpuset foreground=0-3" "0-3" "$(cat "$SCHED_DEV_ROOT/cpuset/foreground/cpus")"
 check_eq "daemon: cpuset background=4-5" "4-5" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
 check_eq "daemon: cpuset top-app 0-7(线程规则放开)" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
-check_eq "daemon: 线程规则绑定 UnityMain=c0" "c0" "$(cat "$MOCK_STATE/affinity/4242" 2>/dev/null)"
-check_eq "daemon: 线程规则绑定 UnityGfxDeviceW=c0" "c0" "$(cat "$MOCK_STATE/affinity/4243" 2>/dev/null)"
+check_eq "daemon: 线程规则绑定 UnityMain=80" "80" "$(cat "$MOCK_STATE/affinity/4242" 2>/dev/null)"
+check_eq "daemon: 线程规则绑定 UnityGfxDeviceW=40" "40" "$(cat "$MOCK_STATE/affinity/4243" 2>/dev/null)"
 check_eq "daemon: 线程规则绑定 Worker Thread=3f" "3f" "$(cat "$MOCK_STATE/affinity/4244" 2>/dev/null)"
+check_eq "daemon: 线程规则 binder=ff" "ff" "$(cat "$MOCK_STATE/affinity/4247" 2>/dev/null)"
 # 运行中新建的线程，由守护进程下一轮轮询补绑
 mkdir -p "$TMP/proc/4246" "$TMP/proc/4242/task/4246"
 printf 'LateThread\n' > "$TMP/proc/4242/task/4246/comm"

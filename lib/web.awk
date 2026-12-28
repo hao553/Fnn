@@ -431,7 +431,7 @@ function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied
       i = index(line, "=")
       if (i <= 1) continue
       lhs = trim(substr(line, 1, i - 1))
-      if (lhs !~ /^[A-Za-z0-9_.]+(\{[A-Za-z0-9_ *?${}-]+\})?$/) continue
+      if (lhs !~ /^[A-Za-z0-9_.]+(\{[A-Za-z0-9_ *?:${}-]+\})?$/) continue
       pkg = lhs
       sub(/\{.*$/, "", pkg)
       if (pkg == "") continue
