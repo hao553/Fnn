@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Fnn（前身 perf-sched）—— 安卓用户态调度模块（已真机验证 SM4375；预适配骁龙 4 系 4 Gen 2 / 4s Gen 2 / 4 Gen 4 / 4 Gen 5 与 6 Gen 5，未真机验证）
+# Fnn（前身 perf-sched）—— 安卓用户态调度模块（已真机验证 SM4375；覆盖骁龙 4 系 410 及以上全部型号与骁龙 6 系全部带 Gen 型号，除 4 Gen 1 外均未真机验证）
 # 三模式：normal（普通）/ gaming（游戏）/ benchmark（跑分）+ 刷新率 / 触控采样率调整
 # 纯内置调度：不依赖也不委托 fas-rs / Uperf / Scene 等外部模块。
 #
@@ -23,18 +23,21 @@ export SCHED_ROOT
 
 usage() {
   cat <<'EOF'
-Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系，已真机验证 SM4375；预适配 4 Gen 2 / 4s Gen 2 / 4 Gen 4 / 4 Gen 5 与 6 Gen 5，未真机验证）
-纯内置调度：CPU / GPU / 显示 / 触控 / 内存全部由本模块直接写入设备节点，不依赖 fas-rs / Uperf / Scene。
+Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系，已真机验证 SM4375；覆盖骁龙 4 系 410 及以上全部型号与骁龙 6 系全部带 Gen 型号，除 4 Gen 1 外均未真机验证）
+纯内置调度：CPU / GPU / 显示 / 触控 / 内存全部由本模块直接写入设备节点，不依赖 fas-rs / Uperf / Scene；
+内置线程调度（cpuset 分组 + 线程绑核）为实验性功能，出厂默认关闭；可用 sched thread on 开启、sched thread off 关闭，
+或直接交给外部线程模块（关闭后不写 cpuset、不绑线程；不要与外部 CPU 频率调度同时启用）。
 
 用法: sched <命令> [参数]
 
   mode [normal|gaming|benchmark|powersave] [--no-timeout]
         查看 / 切换模式
         normal    普通模式（schedutil，小核 700–1800 MHz、大核 900–1900 MHz、GPU 400–700 MHz，以 SM4375 为例）
-        gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 锁最高档，触控与刷新率最高；
-                  线程调度默认「保守分层 + 角色规则 + 仅补漏动态采样」：前景 top-app 的
-                  MAIN/RENDER 用大核、其余落小核，未命中规则的 UNKNOWN 持续高占用才升共享大核
-                  （threads.conf 命中的线程仍按固定规则）；无 taskset 时退回 cpuset 分组）
+        gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 最低 70% / 上限 100%，触控与刷新率最高；
+                  内置线程调度（实验性，默认关）开启后：前景 top-app 的 MAIN/RENDER 共享大核池 c3=[6,7]，
+                  其余落小核；未命中规则的 UNKNOWN/WORK 线程持续高占用或连续短时尖峰才临时升 c3
+                  （默认上限 1，Unity 引擎特征游戏共享池放宽到 2；threads.conf 命中的线程仍按固定规则）；
+                  sched thread on/off 或 WebUI 开关控制，关闭后不写 cpuset、不绑线程）
         benchmark 跑分模式（全核 performance 锁最高频，默认 600 秒后自动回退 normal）
         powersave 省电模式（小核 300–1100 MHz、大核 500–1300 MHz、GPU 约 305–410 MHz，刷新率 60Hz）
   refresh [on|off|max|auto|<fps>|reset]
@@ -44,15 +47,20 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
   touch [on|off|max|normal|reset]
         查看 / 设置触控采样率（可整层开关；off 恢复基线，on=重新启用）
   mem         查看内存容量 / 颗粒 / zram 与当前 vm 参数（轻量内存调度状态）
-  thread [status|apply]
-        查看 / 重新应用线程调度（自动选核：前台 App 线程按占用上大核/小核；固定规则文件默认
+  thread [status|apply|on|off]
+        查看 / 重新应用 / 开关内置线程调度（自动选核：前台 App 线程按占用上大核/小核；固定规则文件默认
         profiles/threads.conf，可用 conf/threads.conf 覆盖；gaming.conf 的 THREAD_MODE=rules 切回纯规则）
-  app [list|scan|set <包名> <模式>|del <包名>|clear|on|off|fg]
+        on/off  打开 / 关闭「内置线程调度」总开关（默认关，实验性）：关闭后不写 cpuset 分组、不绑定线程
+                （并恢复基线），方便你自行安装其他线程调度模块（如 fas-rs / Uperf / Scene 的线程部分）；
+                不要再同时开启外部 CPU 频率调度；CPU / GPU / 显示 / 内存仍由 Fnn 调节
+  app [list|scan|set <包名> <模式>|nothread <包名> on|off|del <包名>|clear|on|off|fg]
         应用独立模式管理：每个用户应用都有模式（默认普通），进入自动切模式、离开恢复进入前的模式
         list                          查看当前规则 / 已扫描的用户应用数量
         scan [--force]                扫描用户层已安装应用并自动取应用名（默认 5 分钟缓存）
                                       扫描到的应用没有规则时自动补 pkg|normal（不存在「不接管」）
         set com.example.game gaming   给某个包绑定模式（normal|gaming|benchmark|powersave）
+        nothread <包名> on|off        该应用在前台时「不接管线程」：释放线程绑定、交还系统默认调度
+                                      （模式切换与 CPU/GPU 调频不受影响；火影忍者手游默认推荐不接管）
         del <包名>                    用户应用重置普通模式；其他包删除规则
         clear                         全部用户应用重置为普通模式
         on/off                        打开/关闭应用独立模式管理

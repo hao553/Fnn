@@ -492,7 +492,7 @@ function modes_json(   s, lines, n, i, a, out) {
   return out
 }
 
-function apps_json(   f, line, a, pkg, mode, out) {
+function apps_json(   f, line, a, pkg, mode, nt, out) {
   out = ""
   f = ENVIRON["PS_APPS"]
   while ((getline line < f) > 0) {
@@ -502,9 +502,10 @@ function apps_json(   f, line, a, pkg, mode, out) {
     split(line, a, "|")
     pkg = trim(a[1])
     mode = trim(a[2])
+    nt = trim(a[3])
     if (pkg == "" || pkg ~ /^#/) continue
     if (mode != "normal" && mode != "gaming" && mode != "benchmark" && mode != "powersave") continue
-    out = out (out == "" ? "" : ",") "{\"pkg\":" jstr(pkg) ",\"mode\":" jstr(mode) "}"
+    out = out (out == "" ? "" : ",") "{\"pkg\":" jstr(pkg) ",\"mode\":" jstr(mode) (nt == "nothread" ? ",\"nothread\":true" : "") "}"
   }
   close(f)
   return out
@@ -587,6 +588,7 @@ BEGIN {
   ref_ov = file_val(ST "/refresh_override")
   touch_ov = file_val(ST "/touch_override")
   app_val = file_read_or(ST "/app_auto", ENVIRON["PS_APP_ON"])
+  thread_val = file_read_or(ST "/thread_engine", ENVIRON["PS_THREAD_ON"])
   app_active = file_val(ST "/app_active")
   app_return = file_val(ST "/app_return_mode")
   app_skip = file_val(ST "/app_skip")
@@ -647,7 +649,8 @@ BEGIN {
     ",\"app_return\":" jstr(app_return) \
     ",\"app_skip\":" jstr(app_skip) "},"
   print "\"switches\":{\"refresh\":" jbool(ref_on) ",\"touch\":" jbool(touch_on) \
-    ",\"app\":" jbool(app_val) ",\"guard\":" jbool(guard_on) ",\"guard_lock_freq\":" jbool(glock) "},"
+    ",\"app\":" jbool(app_val) ",\"thread\":" jbool(thread_val) \
+    ",\"guard\":" jbool(guard_on) ",\"guard_lock_freq\":" jbool(glock) "},"
   print "\"refresh\":{\"override\":" jstr(ref_ov) ",\"applied\":" jstr(SUM_REFRESH) ",\"modes\":[" modes_json() "]},"
   print "\"touch\":{\"override\":" jstr(touch_ov) ",\"applied\":" jstr(SUM_TOUCH) \
     ",\"hits\":" jnum(ENVIRON["PS_HITS"]) ",\"candidates\":" jnum(ENVIRON["PS_CANDS"]) "},"

@@ -6,15 +6,16 @@
 
 > **The module id is still `perf-sched`** (data directory `/data/adb/perf-sched`, module directory `/data/adb/modules/perf-sched`). Older `perf-sched` installs can be upgraded in place without uninstalling. `Fnn` is the official name since v1.0.
 
-A performance scheduling module written in pure `sh`: **four modes** (normal / powersave / gaming / benchmark) + **screen refresh rate and touch sampling rate control** (each with its own switch) + **lightweight memory vm tuning** + **per-app mode management** + **thread affinity in gaming mode** (cpuset groups + role-based tiering / dynamic fallback, compatible with fixed per-thread rules) + **built-in WebUI control panel**.
+A performance scheduling module written in pure `sh`: **four modes** (normal / powersave / gaming / benchmark) + **screen refresh rate and touch sampling rate control** (each with its own switch) + **lightweight memory vm tuning** + **per-app mode management (with per-app "Threads off")** + **thread affinity in gaming mode** (cpuset groups + shared big-core pool / role tiering / spike detection / Unity engine detection, compatible with fixed per-thread rules; experimental, off by default) + **built-in WebUI control panel**.
 
 CPU / GPU / display / touch / memory are all written directly to device nodes by this module. It does not detect, delegate to, or modify external schedulers such as fas-rs / Uperf / Scene.
 
-> **Supported hardware**: **Snapdragon 4 Gen 1 (SM4375, "4g1") is verified on real hardware**. All official Gen-branded Snapdragon 4-series models are now covered — **Snapdragon 4 Gen 2 (SM4450)**, **4s Gen 2 (SM4635)**, **4 Gen 4 (SM4450-AF)** and **4 Gen 5 (SM4850)** — plus **Snapdragon 6 Gen 5 (SM6850)**. All of these are pre-adapted from public specifications and are **NOT verified on real devices** — actual behavior is unknown. Run `sched detect` first and use them at your own risk. Qualcomm never officially released a 4 Gen 3. Other Snapdragon 4-series / 6-series SoCs are not adapted yet. Do not flash on unknown devices.
+> **Supported hardware**: **Snapdragon 4 Gen 1 (SM4375, "4g1") is verified on real hardware**. Every Snapdragon 4-series SoC from **410 upward** is covered — numbered models **410 / 412 (MSM8916)**, **415 (MSM8929)**, **425 (MSM8917)**, **427 (MSM8920)**, **429 (SDM429)**, **430 (MSM8937)**, **435 (MSM8940)**, **439 (SDM439)**, **450 (SDM450)**, **460 (SM4250)**, **480 (SM4350)** and **480+ (SM4350-AC)**, plus Gen models **4 Gen 1 (SM4375, hardware-verified)**, **4 Gen 2 (SM4450)**, **4s Gen 2 (SM4635)**, **4 Gen 4 (SM4450-AF)** and **4 Gen 5 (SM4850)**. Every Gen-branded **Snapdragon 6-series** SoC is covered too — **6 Gen 1 (SM6450)**, **6 Gen 3 (SM6475)**, **6 Gen 4 (SM6650, 1+3+4 three clusters)**, **6 Gen 5 (SM6850)**, **6s 4G Gen 1 (SM6115-AC)**, **6s 4G Gen 2 (SM6225-AF)**, **6s Gen 3 (SM6375)** and **6s Gen 4 (SM6435-AA)**. Everything except 4 Gen 1 is pre-adapted from public specifications and is **NOT verified on real devices** — actual behavior is unknown. Run `sched detect` first and use them at your own risk. Qualcomm never officially released a 4 Gen 3, there is no 6 Gen 2, and 6s Gen 1 / Gen 2 are 4G-only (SM6115-AC / SM6225-AF). Other Snapdragon 4-series / 6-series SoCs are not adapted yet. Do not flash on unknown devices.
+> Old single-cluster SoCs without a separate big cluster (410 / 412 / 425 / 427 / 429, etc.) automatically skip cpuset grouping and thread scheduling; legacy kgsl GPUs without devfreq automatically fall back to `min_gpuclk` / `max_gpuclk`; on 6 Gen 4 (1+3+4) both the middle and top clusters are treated as big cores (CPU scaling, cpuset and thread big-core masks all include the 3×A720 middle cluster).
 
-The project targets **Snapdragon 4-series / 6-series (Adreno GPU + kgsl driver)**. The first adapted and hardware-verified SoC is **Snapdragon 4 Gen 1 (SM4375)**. Platform descriptions now also include **4 Gen 2 (SM4450)**, **4s Gen 2 (SM4635)**, **4 Gen 4 (SM4450-AF)**, **4 Gen 5 (SM4850)** and **6 Gen 5 (SM6850)** (unverified). Each SoC lives in its own platform file; adding a new one only requires copying a file.
+The project targets **Snapdragon 4-series / 6-series (Adreno GPU + kgsl driver)**. The first adapted and hardware-verified SoC is **Snapdragon 4 Gen 1 (SM4375)**. Platform descriptions now include every Snapdragon 4-series model from 410 upward and every Gen-branded 6-series model (all unverified except 4 Gen 1). Each SoC lives in its own platform file; adding a new one only requires copying a file.
 
-> Current version **v1.1.4**. The logic passes **517 assertions** on a simulated sysfs (`tests/run-tests.sh`). The WebUI was end-to-end tested on v1.0.x; version v1.1.0's update check was verified with a headless browser for all states (new release / up to date / dev version ahead / offline error / fallback source). Inline script syntax and JSON field consistency were also checked (a full E2E rerun has not been done since).
+> Current version **v1.2.1**. The logic passes **684 assertions** on a simulated sysfs (`tests/run-tests.sh`). The WebUI was end-to-end tested on v1.0.x; v1.1.0's update check was verified with a headless browser for all states (new release / up to date / dev version ahead / offline error / fallback source), and v1.2.0's Chinese / English bilingual UI was verified in a headless browser (Chinese, English, and non-Chinese system locales defaulting to English). v1.2.1's default-off thread switch, per-app "Threads off" and shared big-core pool changes have static assertions and JSON parse checks (a full E2E rerun has not been done since).
 >
 > It has been tested on the author's real device (see below); first-time users should read the Troubleshooting section.
 
@@ -29,13 +30,67 @@ The project targets **Snapdragon 4-series / 6-series (Adreno GPU + kgsl driver)*
 
 > The WebUI is designed for a 1080×2400 @ 120Hz portrait full-screen viewport (about 393×873 dp). On real devices it uses `100dvh` and safe-area insets, so it adapts to other resolutions.
 
+## 📢 Call for Testers / Feedback Wanted
+
+Current status:
+- ✅ **SM4375 (Redmi Note 12 5G / POCO X5 5G)**: tested on real device
+- 🧪 **Every Snapdragon 4-series SoC from 410 upward** (410 / 412, 415, 425, 427, 429, 430, 435, 439, 450, 460, 480, 480+, 4 Gen 2, 4s Gen 2, 4 Gen 4, 4 Gen 5) and **every Gen-branded Snapdragon 6-series SoC** (6 Gen 1 / 3 / 4 / 5, 6s 4G Gen 1 / 2, 6s Gen 3 / 4): pre-adapted from public specifications, **not yet verified on real hardware**
+
+If you own one of these devices (or a device on the same platform), please test and send feedback. Even a simple `sched detect` output is valuable.
+
+**Please include:**
+1. Device / SoC / ROM version / kernel version
+2. Active mode: normal / powersave / gaming / benchmark
+3. Full output of `sched detect`
+4. Last 50–80 lines of `log/sched.log`
+5. Optional game FPS / power / temperature screenshots (censor private info)
+6. Bug description and reproduction steps
+
+**Contact:**
+- Preferred: GitHub Issues (<https://github.com/hao553/Fnn/issues>)
+- Backup email: `861741279@qq.com`
+- Subject: `[Fnn Feedback] Device - SoC - ROM`
+
+⚠️ Do not send IMEI / SN / phone number / address / passwords or other private data.
+Thanks to everyone willing to test and report.
+
 ## Roadmap (not implemented yet)
 
 - **Next focus: screen (refresh rate + touch sampling rate)** — switching stability, whether touch sampling actually takes effect, and more device node candidates.
 - A fas-rs-like load / frame-rate driven dynamic frequency scheduler (auto CPU/GPU mode) is still an idea.
-- All official Gen-branded Snapdragon 4-series models are covered (only 4 Gen 1 is hardware-verified). Continue adding other 4/6-series platform files and wait for real-device feedback on pre-adapted platforms; GPU frequencies, cpuset cores and memory size are auto-detected where possible.
+- All Snapdragon 4-series models from 410 upward are covered (only 4 Gen 1 is hardware-verified). Wait for real-device feedback on the pre-adapted platforms and verify touch nodes / frequency tables with `sched detect`; GPU frequencies, cpuset cores and memory size are auto-detected where possible.
 
 ## Changelog
+
+### v1.2.1
+
+- **Built-in thread scheduling is now experimental and OFF by default** (`THREAD_ENGINE_ENABLED=0`):
+  - The WebUI Scheduler tab gains a "Built-in thread scheduling" card with an on/off switch (bilingual, marked experimental), and the Status tab reflects it in the "Thread scheduling" / "Scheduler engine" rows; CLI: `sched thread on|off`, and `sched thread` shows `线程调度引擎: 内置（开）` / `已关闭（使用外部线程模块）`;
+  - **When off (default)**: no cpuset groups are written (baseline kept / restored), no threads are bound or maintained, and switching modes does not enable it automatically; CPU / GPU / display / memory stay managed by Fnn;
+  - **Turned off**: all bound threads are released to all cores (`ff`), `state/thread_sample` / `state/thread_active` / `state/thread_pending` are cleared, and the daemon skips thread scheduling on every poll. You may use the thread part of an external module (fas-rs / Uperf / Scene etc.), but **do not enable an external CPU frequency scheduler at the same time**;
+  - **When on** (WebUI switch or `sched thread on`): normal behavior returns — gaming and other modes regenerate thread scheduling and cpuset groups; `sched thread apply` is rejected while off; the switch is stored in `state/thread_engine` (`sched restore` clears it), or set `THREAD_ENGINE_ENABLED=1` in `conf/sched.conf`; `sched json` exposes `switches.thread` and `thread.enabled`;
+- **Generic auto-selection improvements (no per-package rules; active only while the built-in thread scheduler is on)**:
+  - **Shared big-core pool**: `MAIN` (main thread / `UnityMain` / `GameThread`) and `RENDER` (`RenderThread` / `UnityGfxDeviceW` etc.) no longer pin exclusive cores 6/7; both share the big-core pool `c3=[6,7]` (`c0`; on three-cluster SoCs all non-little big cores, e.g. `4-7`), letting the kernel balance load; still at most one thread per role to prevent pollution;
+  - **Short spike / burst detection**: non-rule `UNKNOWN` / `WORK` top-app threads keep the 3-window ≥35% average path and gain a spike path: `THREAD_SPIKE_WINDOWS` (default 2) consecutive 1s windows with `raw >= THREAD_SPIKE_PCT` (default 60%) promote temporarily to the shared big pool (`WORK` only via spikes); cooldown (`THREAD_MIGRATE_MIN`), low-load release, cap default 1, max 2;
+  - **Unity engine detection**: when thread names contain `UnityMain` / `UnityGfxDeviceW` / `FMOD` / `Job.Worker` / `UnityChoreograph` etc. (no package-name list), the game uses the shared-pool mode and the dynamic cap is raised to 2; `sched thread` prints `引擎特征: Unity（游戏共享池 c3，动态上限 2）`;
+- **Per-app "Threads off"**: `conf/apps.conf` accepts a third column `|nothread` (e.g. `com.tencent.KiHan|gaming|nothread`); the WebUI Apps tab adds a per-row "Threads: on / Threads: off" dropdown, `sched app nothread <pkg> on|off` toggles it, and `sched app list` / `sched json` show it. Naruto Mobile (`com.tencent.KiHan`) is pre-recommended as `gaming|nothread` when scanned. While that app is foreground, all built-in thread bindings are released, samples / pending cleared, and threads fall back to the system default scheduler (mode switching and CPU/GPU tuning are unaffected);
+- **Gaming GPU minimum raised**: `GPU_MIN_PCT=70 / GPU_MAX_PCT=100` (590–700 MHz on SM4375; the floor is lifted to avoid 200–300 MHz bouncing, the ceiling stays 100% with no overclock; legacy kgsl and new platforms scale from their own tables; explicit `GPU_MIN_MHZ` / `GPU_MAX_MHZ` still override);
+- **README advice (both languages)**: built-in threading is not adapted to every game; if anything stutters, turn it off or set that app to "Threads off" and use an external thread module; do not run an external CPU frequency scheduler at the same time;
+- Version **v1.2.1 / versionCode 24**; WebUI feedback card now reads `Fnn v1.2.1`; regression tests extended to **684 assertions** (default-off switch, shared pool, spike detection, Unity detection, per-app Threads off, GPU floor and static checks).
+
+### v1.2.0
+
+- **Built-in WebUI is now bilingual (Simplified Chinese / English)**:
+  - A language button in the header (shows "EN" in Chinese mode and "中文" in English mode) plus a "Language" card on the Status tab; switches immediately and persists to `localStorage` (`fnn_lang`);
+  - First launch follows the system language: non-Chinese locales (`en-US`, `fr-FR`, …) default to English, Chinese locales default to Chinese; all static text, toasts, confirm dialogs, dynamic status rows, platform names and the "not hardware-verified" marker are translated;
+  - The test & feedback card version now reads `Fnn v1.2.0`;
+- **Completed Snapdragon 4-series from 410 upward (public-spec pre-fill, NOT verified on real devices)**: 12 new platform files — `msm8916.sh` (410 / 412), `msm8929.sh` (415, also matches `msm8939`), `msm8917.sh` (425), `msm8920.sh` (427), `sdm429.sh` (429), `msm8937.sh` (430), `msm8940.sh` (435), `sdm439.sh` (439), `sdm450.sh` (450), `sm4250.sh` (460, `atoll`), `sm4350.sh` (480, `holi`), `sm4350-ac.sh` (480+, `SM4350-AC`, never misdetected as 480). Together with 4 Gen 1/2/4s Gen 2/4 Gen 4/4 Gen 5, every Snapdragon 4-series SoC from 410 upward is covered;
+- **Completed every Gen-branded Snapdragon 6-series SoC (public-spec pre-fill, NOT verified on real devices)**: 7 new platform files — `sm6450.sh` (6 Gen 1, 4+4, Adreno 710), `sm6475.sh` (6 Gen 3, 4+4, Adreno 710), `sm6650.sh` (6 Gen 4, 1×A720@2.3 + 3×A720@2.2 + 4×A520@1.8 three clusters, Adreno 810), `sm6115.sh` (6s 4G Gen 1, 4×A73 + 4×A53, Adreno 610, same silicon as SM6115 / Snapdragon 662), `sm6225.sh` (6s 4G Gen 2, 4×A73@2.9 + 4×A53@1.9, Adreno 610, same family as SM6225), `sm6375.sh` (6s Gen 3, 2×A78 + 6×A55, Adreno 619), `sm6435.sh` (6s Gen 4, 4×A78@2.4 + 4×A55@1.8, Adreno 710). Together with the existing `sm6850.sh` (6 Gen 5), every Gen-branded 6-series model is covered (there is no 6 Gen 2; 6s Gen 1 / Gen 2 are 4G-only);
+- **Multi-cluster support**: `apply_cpu_role` now treats the lowest-frequency cluster as little and applies the big-core parameters to every other cluster (including 6 Gen 4's middle 3×A720 and top 1×A720); `cpuset_clusters` merges all non-little clusters into the big-core list, so cpuset groups and thread big-core masks / main-core mapping automatically include the middle cluster;
+- **Automatic fallback for older platforms**:
+  - Single CPU cluster (no separate big core, e.g. 410 / 412 / 425 / 427 / 429): both `cpuset_apply` and the thread auto-mask setup detect identical little/big CPU lists, log a WARN and skip — no cpuset writes and no `thread_active`;
+  - Legacy kgsl GPU without devfreq: falls back to `min_gpuclk` / `max_gpuclk` and `available_governors`, so mode switching still scales GPU frequency;
+- Version **v1.2.0 / versionCode 23**; regression tests extended to **602 assertions** (13 4-series + 7 6-series platform detection / no-misdetection checks, single-cluster cpuset/thread skip, legacy kgsl frequency scaling, 6 Gen 4 three-cluster CPU / cpuset / thread mapping, WebUI bilingual static checks and v1.2.0 version assertions).
 
 ### v1.1.4
 
@@ -92,7 +147,7 @@ The project targets **Snapdragon 4-series / 6-series (Adreno GPU + kgsl driver)*
 | Memory (lightweight) | Tunes only 6 `/proc/sys/vm` parameters (swappiness / dirty thresholds and writeback / vfs_cache_pressure); `normal` restores system defaults; never resizes zram, drops caches, or kills apps |
 | Per-app mode | Scans user-installed apps (`pm list packages -3`) and resolves app labels; every app has a mode (default `normal`, or normal / powersave / gaming / benchmark) stored in `conf/apps.conf`; entering an app switches mode, leaving restores the previous one |
 | Built-in scheduling | CPU / GPU are always written directly by this module; no external manager detection, delegation, or config changes |
-| Built-in WebUI | Single-page `webroot/index.html` (Scheduler / Display / Apps / Status tabs), opened directly from KernelSU / APatch module page; all actions go through `sched json` and existing CLI commands; only the "Check update" button contacts GitHub (optional) |
+| Built-in WebUI | Single-page `webroot/index.html` (Scheduler / Display / Apps / Status tabs), **bilingual Simplified Chinese / English** (header button + Status tab language card, first launch follows system language), opened directly from KernelSU / APatch module page; all actions go through `sched json` and existing CLI commands; only the "Check update" button contacts GitHub (optional) |
 | Restorable | Baseline snapshot taken before the first run (including original cpuset values); `sched restore` or module uninstall restores everything |
 
 ## Repository layout
@@ -108,11 +163,30 @@ Fnn/
 ├── lib/                   # common, cpu, gpu, display, touch, mem, cpuset, threads, app, web, web.awk, mode
 ├── platforms/
 │   ├── sm4375.sh          # Snapdragon 4 Gen 1 / Redmi Note 12 5G (verified on hardware)
+│   ├── sm4250.sh          # Snapdragon 460 (SM4250 / atoll) — unverified
+│   ├── sm4350.sh          # Snapdragon 480 (SM4350 / holi) — unverified
+│   ├── sm4350-ac.sh       # Snapdragon 480+ (SM4350-AC) — unverified
 │   ├── sm4450.sh          # Snapdragon 4 Gen 2 (SM4450) — unverified
 │   ├── sm4450-af.sh       # Snapdragon 4 Gen 4 (SM4450-AF) — unverified
 │   ├── sm4635.sh          # Snapdragon 4s Gen 2 (SM4635) — unverified
 │   ├── sm4850.sh          # Snapdragon 4 Gen 5 (SM4850) — unverified
+│   ├── sm6115.sh          # Snapdragon 6s 4G Gen 1 (SM6115-AC) — unverified
+│   ├── sm6225.sh          # Snapdragon 6s 4G Gen 2 (SM6225-AF) — unverified
+│   ├── sm6375.sh          # Snapdragon 6s Gen 3 (SM6375) — unverified
+│   ├── sm6435.sh          # Snapdragon 6s Gen 4 (SM6435-AA) — unverified
+│   ├── sm6450.sh          # Snapdragon 6 Gen 1 (SM6450) — unverified
+│   ├── sm6475.sh          # Snapdragon 6 Gen 3 (SM6475) — unverified
+│   ├── sm6650.sh          # Snapdragon 6 Gen 4 (SM6650, 1+3+4) — unverified
 │   ├── sm6850.sh          # Snapdragon 6 Gen 5 (SM6850) — unverified
+│   ├── msm8916.sh         # Snapdragon 410 / 412 (MSM8916, single cluster) — unverified
+│   ├── msm8929.sh         # Snapdragon 415 (MSM8929 / msm8939) — unverified
+│   ├── msm8917.sh         # Snapdragon 425 (MSM8917, single cluster) — unverified
+│   ├── msm8920.sh         # Snapdragon 427 (MSM8920, single cluster) — unverified
+│   ├── sdm429.sh          # Snapdragon 429 (SDM429, single cluster) — unverified
+│   ├── msm8937.sh         # Snapdragon 430 (MSM8937) — unverified
+│   ├── msm8940.sh         # Snapdragon 435 (MSM8940) — unverified
+│   ├── sdm439.sh          # Snapdragon 439 (SDM439) — unverified
+│   ├── sdm450.sh          # Snapdragon 450 (SDM450) — unverified
 │   └── generic.sh         # Generic fallback (auto splits big/little by frequency)
 ├── profiles/
 │   ├── normal.conf        # Normal mode parameters
@@ -124,7 +198,7 @@ Fnn/
 ├── magisk/                # module.prop / customize.sh / service.sh / uninstall.sh
 │   └── webroot/index.html # Built-in WebUI (single file, no external dependencies)
 ├── tools/                 # build-magisk.sh + AppLabels.java source
-├── tests/run-tests.sh     # Simulated sysfs tests (517 assertions)
+├── tests/run-tests.sh     # Simulated sysfs tests (684 assertions)
 ├── screenshots/           # Reference WebUI screenshots (not in the zip)
 └── dist/                  # Release packages
 ```
@@ -134,7 +208,7 @@ Fnn/
 ### Option A: flash via Magisk (recommended)
 
 1. Root the phone with Magisk / KernelSU / APatch;
-2. Flash `dist/Fnn-v1.1.4.zip` and reboot;
+2. Flash `dist/Fnn-v1.2.1.zip` and reboot;
 3. On boot the module initializes automatically (captures baseline), enters `normal` mode and starts the daemon;
 4. **Open the control panel**: in KernelSU / APatch, tap "Open" on the module page; for stock Magisk use a WebUI host such as KsuWebUI or MMRL and select this module (see "Built-in WebUI" below);
 5. Or use the terminal (`su` required):
@@ -187,36 +261,38 @@ Percentage semantics: **0% = lowest frequency of the cluster, 100% = highest**, 
 | schedutil hispeed | system default | 50% | 100% | — |
 | schedutil boost | system default | 0 | 1 | — |
 | GPU governor | msm-adreno-tz | msm-adreno-tz | msm-adreno-tz | performance |
-| GPU min ~ max | 24% ~ 100% (≈400 ~ 700MHz on 4 Gen 1) | 0% ~ 27% (≈305 ~ 410MHz) | 100% (highest, 700MHz on 4 Gen 1) | 100% (highest) |
+| GPU min ~ max | 24% ~ 100% (≈400 ~ 700MHz on 4 Gen 1) | 0% ~ 27% (≈305 ~ 410MHz) | 70% ~ 100% (590 ~ 700MHz on 4 Gen 1, floor raised) | 100% (highest) |
 | adrenoboost | 0 | 0 | 2 | 3 |
 | GPU force_clk_on etc. | 0 | 0 | 0 | 1 |
 | Refresh rate | max | 60Hz | max | max |
 | Touch sampling | normal | normal | max | max |
 | VM tuning | system default | system default | swappiness 60; dirty_ratio 15 / dirty_background_ratio 5; writeback 300cs / expire 2000cs; vfs_cache_pressure 120 | swappiness 20; dirty_ratio 10 / dirty_background_ratio 3; writeback 200cs / expire 1000cs; vfs_cache_pressure 150 |
-| Thread affinity | Thread scheduling is used in gaming mode: role tiering + dynamic fallback for the foreground app's top-app threads — MAIN → big core 7, RENDER → big core 6 (one per role), WORK / LOW / UNKNOWN → little cores; UNKNOWN threads are promoted to the shared big cluster `[6,7]` only after 3 consecutive high-load windows (at most one); big-core changes need 2 confirmations; `threads.conf` rules take priority. `top-app` cpuset is opened to `0-7`; without `taskset`, falls back to cpuset groups. Other modes restore baseline. | | | |
+| Thread affinity | Built-in thread scheduling in gaming mode is **off by default** (experimental; enable with `sched thread on` or the WebUI switch). When on, the foreground app's top-app MAIN / RENDER threads **share the big-core pool** `c0=[6,7]` (at most one per role); WORK / LOW / UNKNOWN stay on little cores; UNKNOWN / WORK threads promote to the shared pool after 3 high-load windows (mean ≥35%) or 2 consecutive spike windows (≥60%); cap 1 by default, 2 for Unity-engine-detected games; big-core changes need 2 confirmations; `threads.conf` rules take priority; `top-app` cpuset opens to `0-7`. Apps set to "Threads off" release all built-in bindings and use the system scheduler. Off / no big cluster falls back to cpuset or baseline. Other modes restore baseline. | | | |
 | Auto fallback | — | — | — | back to normal after 600s |
 
 **GPU explicit MHz matching**: `GPU_MIN_MHZ` picks the lowest available frequency **not below** the target (falls back to the highest); `GPU_MAX_MHZ` picks the highest available frequency **not above** the target (falls back to the lowest if the target is below all frequencies). On SM4375 the table is `305 / 400 / 410 / 500 / 590 / 700`; built-in percentage profiles map to 400–700MHz (normal), 305–410MHz (powersave) and the highest frequency (gaming).
 
-### Thread scheduling (gaming only, enabled by default)
+### Thread scheduling (gaming only, experimental and off by default)
 
-`lib/threads.sh` + `profiles/gaming.conf`:
+The master switch lives in `conf/sched.conf` / `state/thread_engine` (`THREAD_ENGINE_ENABLED=0` by default; enable with `sched thread on` or the WebUI switch). `lib/threads.sh` + `profiles/gaming.conf`:
 
 ```conf
 # gaming.conf
 THREAD_ENABLED=1
-THREAD_MODE="auto"          # auto = role tiering + dynamic fallback; rules = fixed per-name rules (v1.0.x behavior)
+THREAD_MODE="auto"          # auto = shared pool + role tiering + spike detection; rules = fixed per-name rules (v1.0.x behavior)
 THREAD_RULES_FILE="threads.conf"   # fixed rule file; empty or none in auto = pure auto
 THREAD_CONFIRM_ROUNDS=2     # consecutive confirmations for big-core reassignment
-THREAD_RENDER_GUARD=1       # keep big core 6 for the RENDER role; 0 = off
-# Dynamic fallback (only for non-rule, UNKNOWN-role, top-app threads)
+THREAD_RENDER_GUARD=1       # RENDER role shares the big-core pool; 0 = off
+# Dynamic fallback (non-rule UNKNOWN / WORK top-app threads)
 THREAD_DYN_WINDOWS=3        # consecutive high-load windows (1s each)
 THREAD_DYN_WIN_PCT=25       # minimum load per window; below this the counter resets
 THREAD_DYN_AVG_PCT=35       # mean load threshold across windows
+THREAD_SPIKE_PCT=60         # spike threshold: raw >= this in one window counts as a spike
+THREAD_SPIKE_WINDOWS=2      # consecutive spike windows → temporary shared big core
 THREAD_DYN_DOWN_PCT=10      # below this = low load
 THREAD_DYN_DOWN_WINDOWS=2   # consecutive low-load windows to release the shared big cluster
 THREAD_MIGRATE_MIN=3        # minimum seconds between changes for the same thread
-THREAD_DYN_MAX=1            # max threads dynamically promoted at once
+THREAD_DYN_MAX=1            # max threads dynamically promoted at once (1~2; Unity games get 2)
 
 # profiles/threads.conf (default COD rules; take priority over roles/dynamic in auto mode)
 com.tencent.tmgp.cod{UnityMain}=7          # main thread → big core 7 (mask 80)
@@ -225,15 +301,18 @@ com.tencent.tmgp.cod{binder:*}=all         # binder threads → all cores (mask 
 com.tencent.tmgp.cod=little                # all other threads → little cores (mask 3f)
 ```
 
-- **Auto mode (`THREAD_MODE=auto`, default since v1.1.0)**:
-  - Only targets the **current foreground app** (identified through `dumpsys activity / window`; launcher, SystemUI and Settings are excluded). When there is no target, all thread bindings are released and samples are cleared;
+- **Auto mode (`THREAD_MODE=auto`, shared pool design since v1.2.1; requires the master switch on)**:
+  - Only targets the **current foreground app** (identified through `dumpsys activity / window`; launcher, SystemUI and Settings are excluded). When there is no target, all thread bindings are released and samples are cleared. If the foreground app is set to **Threads off** (`pkg|mode|nothread`), all bindings are released and cleared without writing affinity;
   - **cgroup gate**: reads `/proc/<pid>/task/<tid>/cgroup` (fallback `/proc/<pid>/cgroup`) and matches `:/top-app` or `:/top-app/...` exactly per line (`/top-app2` does not count). Only top-app threads can use big cores; when cgroup is unreadable, `oom_score_adj <= 0` is used as a fallback, and if that is also unreadable the thread is allowed. Non-top-app threads always stay on little cores;
-  - **Role tiering** (by thread name only, no app names): `MAIN` (`tid==pid`, `MAIN_THREAD`, `UnityMain`, `GameThread`) → big core 7 (`80`); `RENDER` (`RenderThread`, `RHIThread`, `UnityGfxDeviceW`, `GLThread`, `Vulkan*`, `Gfx*`, `Render*`) → big core 6 (`40`); at most one per role; `WORK` (Worker/Pool/Job.Worker/TaskGraph/Loading/Async/Download/IO…), `LOW` (HeapTaskDaemon/Jit/Finalizer/ReferenceQueue/AudioTrack/FastMixer/AudioOut/AAudio/AGC/binder/Bugly) and `UNKNOWN` default to little cores `0-5` (`3f`); `LOW` is only restricted to little cores — no kill, no nice change, no cgroup migration;
-  - **Dynamic fallback**: only non-rule, `UNKNOWN`-role, top-app threads. Every second it reads `utime+stime` deltas from `/proc/<pid>/task/*/stat` and converts them against `/proc/stat` total tick deltas into a single-window raw load `raw` (percent of one core, 100% = one full core; if `/proc/stat` is unreadable, timestamp × HZ is used). A thread becomes a candidate after `THREAD_DYN_WINDOWS` consecutive windows with `raw >= THREAD_DYN_WIN_PCT` (25%) and mean `>= THREAD_DYN_AVG_PCT` (35%), and is promoted to the **shared big cluster** `c3=[6,7]` (`c0`, at most `THREAD_DYN_MAX=1`), never exclusive core 6/7. Any window below the threshold resets the counter (short-lived or spiky threads are not promoted). A promoted thread is released only after `THREAD_DYN_DOWN_WINDOWS` (2) consecutive windows below `THREAD_DYN_DOWN_PCT` (10%) and at least `THREAD_MIGRATE_MIN` (3s) since the last change;
+  - **Role tiering** (by thread name only, no app names): `MAIN` (`tid==pid`, `MAIN_THREAD`, `UnityMain`, `GameThread`) and `RENDER` (`RenderThread`, `RHIThread`, `UnityGfxDeviceW`, `GLThread`, `Vulkan*`, `Gfx*`, `Render*`) **share the big-core pool** `c3` (`c0=[6,7]` on SM4375; all non-little big cores, e.g. `f0=[4-7]`, on three-cluster SoCs) instead of pinning exclusive cores 6/7; at most one per role; `WORK` (Worker/Pool/Job.Worker/TaskGraph/Loading/Async/Download/IO…), `LOW` (HeapTaskDaemon/Jit/Finalizer/ReferenceQueue/AudioTrack/FastMixer/AudioOut/AAudio/AGC/binder/Bugly) and `UNKNOWN` default to little cores `0-5` (`3f`); `LOW` is only restricted to little cores — no kill, no nice change, no cgroup migration;
+  - **Dynamic fallback**: non-rule `UNKNOWN` / `WORK` top-app threads. Every second it reads `utime+stime` deltas from `/proc/<pid>/task/*/stat` and converts them against `/proc/stat` total tick deltas into a single-window raw load `raw` (percent of one core, 100% = one full core; if `/proc/stat` is unreadable, timestamp × HZ is used). Two candidate paths:
+    - Regular path (UNKNOWN only): `THREAD_DYN_WINDOWS` consecutive windows with `raw >= 25%` and mean `>= 35%`;
+    - Spike path (UNKNOWN / WORK): `THREAD_SPIKE_WINDOWS` (default 2) consecutive windows with `raw >= THREAD_SPIKE_PCT` (default 60%);
+    - Candidates are ranked and promoted to the shared big pool `c3`, at most `THREAD_DYN_MAX` at once (default 1, configurable 1~2; **Unity engine detected** games automatically get 2). Unity is detected from thread names (`UnityMain` / `UnityGfxDeviceW` / `FMOD` / `Job.Worker` / `UnityChoreograph` etc.), never from package names. A promoted thread is released only after `THREAD_DYN_DOWN_WINDOWS` (2) consecutive windows below `THREAD_DYN_DOWN_PCT` (10%) and at least `THREAD_MIGRATE_MIN` (3s) since the last change;
   - **Rule priority**: threads matched by `threads.conf` are bound immediately; big cores reserved by rules are not handed to role or dynamic threads (a rule using the shared big cluster reserves the whole cluster). Default COD rules apply as a full fixed allocation; other apps without rules use roles + dynamic fallback;
   - **Hysteresis**: any non-rule big-core ownership change is written to `state/thread_pending` (`rounds|tid:mask,...`) and applied only after `THREAD_CONFIRM_ROUNDS` (default 2, ~2s) consecutive identical rounds; existing big-core threads keep their cores meanwhile, and new threads start on little cores. Thread name (`comm`) changes reset dynamic window counters;
   - Foreground recognition inside the daemon is cached for 4s (`state/thread_fg`). Going to launcher / leaving the target app, or thread exit, restores all cores and clears samples / pending state;
-  - Big-core order is validated to be numerically descending (core 7 for MAIN, core 6 for RENDER). `sched thread` prints `big core mapping: main CPU 7 (mask 80) / render CPU 6 (mask 40)`;
+  - Big-core order is validated to be numerically descending. `sched thread` prints `大核共享池: CPU 7 6 (mask c0)` (all big cores on multi-cluster SoCs) and the Unity engine marker when detected;
 - **Fixed rules (`THREAD_MODE=rules`, v1.0.x compatible)**: `pkg{thread}=expr` is a thread-level rule, `pkg=expr` is the default for other threads of that package; `*` and `?` wildcards are supported in thread names (e.g. `Unity*`, `binder:*`); thread-level rules win. Targets are the packages listed in the rules (not necessarily foreground). Core expressions: `big` / `little` / `little:0-3` / `big:0` / `all` / `0-3,6-7` / comma combinations, converted to `taskset` hex masks (`3f` little, `c0` big, `40` core 6, `80` core 7, `ff` all cores);
 - **Rule file lookup**: `$SCHED_HOME/conf/threads.conf` first, then the bundled `profiles/threads.conf`; module updates never overwrite your custom rules. `THREAD_RULES_FILE` accepts a path or filename; `none` / empty in auto mode means pure auto selection;
 - **Process/thread lookup**: `pidof` first, then `/proc/*/cmdline`; thread names from `/proc/<pid>/task/*/comm`; binding via `taskset -p <mask> <tid>`; applied bindings are stored in `state/thread_applied` (`tid|mask|comm` per line);
@@ -298,21 +377,25 @@ Conservative tuning for 8GB phones (test device uses SK Hynix); only 6 `/proc/sy
 
 ## Per-app mode management
 
-Bind a package to a mode; entering it switches automatically and leaving restores the previous mode. Rules live in `$SCHED_HOME/conf/apps.conf` (`pkg|mode`):
+Bind a package to a mode; entering it switches automatically and leaving restores the previous mode. Rules live in `$SCHED_HOME/conf/apps.conf` (`pkg|mode`), with an optional third column `|nothread` ("Threads off"):
 
 ```
 com.example.game|gaming
 com.antutu.ABenchMark|benchmark
+# per-app Threads off: release built-in thread bindings while this app is foreground (mode / CPU / GPU tuning still applies)
+com.tencent.KiHan|gaming|nothread
 ```
 
 - `sched app scan` (or the WebUI Apps tab) runs `pm list packages -3`, caches the list in `state/app_installed` for `APP_SCAN_TTL` (300s), and resolves app labels in batch via `bin/app-labels.jar` (`app_process` + `PackageManager.getApplicationLabel`) into `state/app_labels`;
-- **Every app has a mode** (default normal; there is no "do not manage"); scanned apps without a rule get an automatic `pkg|normal` rule;
-- The WebUI shows app name + package, a search box matching either, a per-row dropdown (Normal / Powersave / Gaming / Benchmark), manual package entry, and "Reset all to normal" with double confirmation. App icons are letter tiles only — no resource access, no network;
+- **Every app has a mode** (default normal); scanned apps without a rule get an automatic `pkg|normal` rule;
+- **Per-app "Threads off"** (independent of mode): while that app is foreground, all built-in thread bindings are released, samples / pending cleared, and no affinity is written; its mode and CPU / GPU tuning are unchanged. Naruto Mobile (`com.tencent.KiHan`) is pre-recommended as `gaming|nothread` when scanned; other stuttering Unity games can be set to "Threads off" too;
+- The WebUI shows app name + package, a search box matching either, two per-row dropdowns (mode: Normal / Powersave / Gaming / Benchmark; thread policy: Threads on / Threads off), manual package entry, and "Reset all to normal" with double confirmation. App icons are letter tiles only — no resource access, no network;
 - CLI:
 
 ```sh
 sched app scan [--force]
 sched app set com.example.game gaming
+sched app nothread com.example.game on   # release built-in thread bindings while in foreground (on|off, mode unchanged)
 sched app del com.example.game
 sched app clear
 sched app on / off
@@ -348,10 +431,10 @@ Screenshots: `screenshots/webui-{perf,display,apps,status}.png` (reference only,
 
 ### What the pages do
 
-- **Scheduler**: four-mode segmented switch (with benchmark countdown), live CPU little/big and GPU range bars, mode description including thread affinity / thread scheduling summary, six memory vm values;
+- **Scheduler**: four-mode segmented switch (with benchmark countdown), **"Built-in thread scheduling" card with an on/off switch** (experimental, off by default; when off: no cpuset writes, no thread binding — compatible with external fas-rs / Uperf / Scene thread modules, do not run an external CPU frequency scheduler at the same time), live CPU little/big and GPU range bars, mode description including thread affinity / thread scheduling summary (notes when built-in thread scheduling is off), six memory vm values;
 - **Display**: refresh rate switch + mode chips (`max` / `auto` / detected fps values), touch sampling switch + `max` / `normal`;
-- **Apps**: per-app mode switch, foreground app and takeover state, user app list with per-app mode dropdown, manual package entry, reset all;
-- **Status**: device/mode/daemon summary (scheduler engine, cpuset, thread scheduling status), version update check, log tail, restore baseline (double confirmation), test & feedback card (email `861741279@qq.com`).
+- **Apps**: per-app mode switch, foreground app and takeover state, user app list with two per-row dropdowns (mode and Threads on / Threads off), manual package entry, reset all;
+- **Status**: device/mode/daemon summary (scheduler engine, cpuset, thread scheduling status — shows "Off (external thread module)" when the built-in thread scheduling is off), version update check, log tail, restore baseline (double confirmation), **language switch (简体中文 / English)**, test & feedback card (email `861741279@qq.com`, version shows `Fnn v1.2.1`).
 
 ### Implementation & safety
 
@@ -359,13 +442,14 @@ Screenshots: `screenshots/webui-{perf,display,apps,status}.png` (reference only,
 - **Read-only** `sched json` (`lib/web.sh` + `lib/web.awk`) aggregates all state; it never writes sysfs, state files, or logs;
 - All buttons just call existing CLI subcommands; arguments are single-quote escaped and package names validated on both JS and shell sides; destructive actions require a second tap;
 - Polls every 10s in background without blocking interactions, refreshes on foreground, only re-renders the active tab;
-- The update check queries `https://api.github.com/repos/hao553/Fnn/releases/latest` directly (fallbacks: `raw.githubusercontent.com` and `cdn.jsdelivr.net`), compares version segments, and opens only whitelisted `https://github.com/hao553/Fnn/...` links in the system browser.
+- The update check queries `https://api.github.com/repos/hao553/Fnn/releases/latest` directly (fallbacks: `raw.githubusercontent.com` and `cdn.jsdelivr.net`), compares version segments, and opens only whitelisted `https://github.com/hao553/Fnn/...` links in the system browser;
+- **Bilingual UI**: the header language button and the Status tab "Language" card both switch instantly; static labels use `data-en` attributes, dynamic strings use `L(zh, en)`, and the choice is stored in `localStorage` (`fnn_lang`). First launch reads `navigator.language`: non-Chinese locales default to English (including the "未真机验证" marker in platform names, shown as "not hardware-verified"); switching re-renders the active tab and update card immediately.
 
 ## Custom configuration
 
-- `$SCHED_HOME/conf/sched.conf`: `GUARD_ENABLED=1`, `GUARD_LOCK_FREQ=0`, `BENCHMARK_TIMEOUT=600`, `REFRESH_ENABLED=1`, `TOUCH_ENABLED=1`, `APP_MODE_ENABLED=1`, `APP_POLL_INTERVAL=4`, `APP_SCAN_TTL=300`.
+- `$SCHED_HOME/conf/sched.conf`: `GUARD_ENABLED=1`, `GUARD_LOCK_FREQ=0`, `BENCHMARK_TIMEOUT=600`, `REFRESH_ENABLED=1`, `TOUCH_ENABLED=1`, `APP_MODE_ENABLED=1`, `THREAD_ENGINE_ENABLED=0`, `APP_POLL_INTERVAL=4`, `APP_SCAN_TTL=300` (the four `*_ENABLED` flags are layer switches for refresh / touch / per-app modes / built-in thread scheduling, 0 = off; **built-in thread scheduling defaults to 0 = off, experimental**; it can also be toggled anytime with `sched thread on|off` or the WebUI Scheduler tab switch, stored in `state/thread_engine`).
 - `$SCHED_HOME/conf/platform.local.sh`: loaded after the platform file; can override `TOUCH_NODES`, `MEM_VENDOR`, etc.
-- `$SCHED_HOME/conf/apps.conf`: per-app rules.
+- `$SCHED_HOME/conf/apps.conf`: per-app rules, `pkg|mode` with optional third column `|nothread` (Threads off); Naruto Mobile (`com.tencent.KiHan`) is pre-recommended as `gaming|nothread` when scanned.
 - `$SCHED_HOME/conf/threads.conf`: overrides bundled thread rules.
 - `profiles/*.conf` fields:
 
@@ -395,7 +479,7 @@ Screenshots: `screenshots/webui-{perf,display,apps,status}.png` (reference only,
 ### Adding a new platform
 
 1. Copy `platforms/generic.sh` to `platforms/<id>.sh`;
-2. Fill `PLATFORM_ID`, `PLATFORM_NAME`, `PLATFORM_MATCH` (regex against `ro.soc.model`, `ro.board.platform`, etc.) and `TOUCH_NODES`; mark "unverified" in `PLATFORM_NAME` and comments like `sm4850.sh` / `sm6850.sh` / `sm4450.sh` if not tested on hardware;
+2. Fill `PLATFORM_ID`, `PLATFORM_NAME`, `PLATFORM_MATCH` (regex against `ro.soc.model`, `ro.board.platform`, etc.) and `TOUCH_NODES`; mark "unverified" in `PLATFORM_NAME` and comments like `sm4850.sh` / `sm6850.sh` / `sm4450.sh` / `sm4350.sh` if not tested on hardware; single-cluster legacy platforms (no separate big core) just set `CPU_BIG_CORES=0` as in `msm8917.sh` — cpuset and thread scheduling are skipped automatically; three-cluster SoCs (like the 6 Gen 4 1+3+4 layout) need no extra configuration — document the clusters in the file like `sm6650.sh`, the middle cluster is merged into the big-core set automatically;
 3. Nothing else is needed: little/big cores are detected from `cpuinfo_max_freq` (any two-cluster topology), CPU/GPU frequencies use percentages, profiles are platform-independent;
 4. Do not claim "supported" before real-device verification.
 
@@ -413,15 +497,16 @@ State files live in `$SCHED_HOME/state/`: `mode_target`, `mode_applied`, `refres
 
 ## Troubleshooting
 
-- Run `sched detect` first: check platform (`sm4375`, or `sm4450` / `sm4450-af` / `sm4635` / `sm4850` / `sm6850` marked unverified), display modes, touch node hits, GPU frequency table and memory info;
+- Run `sched detect` first: check platform (`sm4375`, or `msm8916` / `msm8929` / `msm8917` / `msm8920` / `sdm429` / `msm8937` / `msm8940` / `sdm439` / `sdm450` / `sm4250` / `sm4350` / `sm4350-ac` / `sm4450` / `sm4450-af` / `sm4635` / `sm4850` / `sm6115` / `sm6225` / `sm6375` / `sm6435` / `sm6450` / `sm6475` / `sm6650` / `sm6850` marked unverified), display modes, touch node hits, GPU frequency table and memory info;
 - **Refresh rate not taking effect**: check whether `detect` lists display modes (some ROMs crop or change `dumpsys SurfaceFlinger` output) and whether the vendor ignores `settings`; try `sched refresh 60`; remove `state/display_modes` and rerun `sched detect` if the cache is stale;
 - **CPU/GPU unchanged after switching modes**: check node existence/writability in `sched detect` and `SKIP/WARN` lines in `log/sched.log`;
 - **Touch nodes not hit**: `sched detect` marks `[none]`; add your device node in `platform.local.sh` as shown above;
 - **Memory values**: inspect with `sched mem`; reading `MemTotal` failing only affects display, not writes;
 - **Restore everything**: `sched restore`; disable layers with `sched refresh off` / `sched touch off` or `REFRESH_ENABLED=0` / `TOUCH_ENABLED=0`;
 - **Per-app auto mode not working**: check `sched app list` (foreground package recognition, rule format, switch state); if it says automatic takeover is paused due to a manual global mode, change any rule or run `sched app on`;
-- **Thread scheduling**: check `sched thread` (mode, auto parameters, big-core mapping, foreground, target, bound threads, top 5 loads). In auto mode new threads start on little cores, big-core changes need 2 confirmations, and unknown threads need 3 consecutive high-load windows; use `sched thread apply` for a manual cycle. Common causes: missing `/system/bin/taskset`, unreadable `/proc`, foreground is launcher/SystemUI, or thread cgroup not in `top-app`;
-- **WebUI sluggish**: confirm the version is current (`v1.1.4`); a single `sched json` is about 0.03s. If it is slow, check whether `state/display_modes` is missing (triggering `dumpsys`) and run `sched detect` once.
+- **Thread scheduling**: built-in thread scheduling is off by default (`THREAD_ENGINE_ENABLED=0`); enable with `sched thread on` or the WebUI switch first. Check `sched thread` (mode, auto parameters, big-core mapping, foreground, target, bound threads, top 5 loads, Unity marker). In auto mode new threads start on little cores, big-core changes need 2 confirmations; UNKNOWN threads need 3 high-load windows (or 2 consecutive ≥60% spike windows), WORK threads need 2 spike windows; use `sched thread apply` for a manual cycle. Common causes: missing `/system/bin/taskset`, unreadable `/proc`, foreground is launcher/SystemUI, the app is set to "Threads off", or thread cgroup not in `top-app`; on single-cluster little-core SoCs (410 / 425 / 429, etc.) the log records "单一 CPU 集群（无独立大核），线程调度不启用" — this fallback is expected;
+- **Low / unstable game FPS (CPU already at max frequency, temperature normal)**: built-in thread scheduling is already off by default; if you enabled it manually, turn it off with `sched thread off` (or the WebUI switch), and/or set that single game to "Threads off" (`sched app nothread <pkg> on` or the second dropdown in the Apps tab). Then no cpuset groups are written and no threads are bound; CPU / GPU / display / memory stay managed by Fnn and you can use an external thread module (fas-rs / Uperf / Scene thread part), but do not enable an external CPU frequency scheduler at the same time. The first line of `sched thread` shows "内置（开）" or "已关闭（使用外部线程模块）";
+- **WebUI sluggish**: confirm the version is current (`v1.2.1`); a single `sched json` is about 0.03s. If it is slow, check whether `state/display_modes` is missing (triggering `dumpsys`) and run `sched detect` once.
 
 ## Tests
 
@@ -429,25 +514,26 @@ State files live in `$SCHED_HOME/state/`: `mode_target`, `mode_applied`, `refres
 sh tests/run-tests.sh
 ```
 
-The test suite builds a fake sysfs tree (two CPU clusters, kgsl GPU, touch nodes, 8GB meminfo / 3GB zram / six vm nodes) and mocks `getprop` / `settings` / `service` / `dumpsys` / `pm` / `pidof` / `taskset`, then runs the real scripts. It covers mode parameters, GPU matching, refresh/touch layers, memory vm, restore, built-in scheduling, cpuset groups, fixed and automatic thread scheduling (role tiering, top-app cgroup gate, dynamic promotion/demotion, cooldown, confirmation, tid reuse, legacy state formats), daemon behavior, per-app modes, `sched json` and read-only behavior. Current result: **517 assertions pass** (Linux `dash`).
+The test suite builds a fake sysfs tree (two CPU clusters, kgsl GPU, touch nodes, 8GB meminfo / 3GB zram / six vm nodes) and mocks `getprop` / `settings` / `service` / `dumpsys` / `pm` / `pidof` / `taskset`, then runs the real scripts. It covers mode parameters, GPU matching, refresh/touch layers, memory vm, restore, built-in scheduling, cpuset groups, fixed and automatic thread scheduling (shared big-core pool, role tiering, top-app cgroup gate, spike detection, Unity engine detection, promotion/demotion, cooldown, confirmation, tid reuse, legacy state formats), daemon behavior, per-app modes and per-app "Threads off" (releases all bindings, clears sample/pending, no affinity writes on repeat polls, restores on off, Naruto recommendation), `sched json` and read-only behavior, platform detection for all Snapdragon 4-series from 410 upward and every Gen-branded 6-series model, 6 Gen 4 three-cluster CPU / cpuset / thread mapping, single-cluster and legacy-kgsl fallbacks, WebUI bilingual / version static checks, and the built-in thread scheduling switch (**default off**; default gaming creates no `thread_active`, keeps cpuset baseline, still scales CPU/GPU; summary / status / JSON / detect report off; `sched thread on` restores; `sched thread off` restores cpuset baseline, releases bindings and clears sample/applied; `thread apply` rejected while off; works with no active mode; gaming GPU floor 70% → 590MHz). Current result: **684 assertions pass** (Linux `dash`).
 
-The WebUI previously had an end-to-end Playwright run against a local `http.server` injecting a mock `window.ksu`; that harness is not part of the repository. The v1.1.0 update check was additionally verified in a headless browser with route mocking across all five states.
+The WebUI previously had an end-to-end Playwright run against a local `http.server` injecting a mock `window.ksu`; that harness is not part of the repository. The v1.1.0 update check was verified in a headless browser with route mocking across all five states, and v1.2.0's bilingual UI was verified in Playwright for Chinese / English / system-locale defaults with no console errors. v1.2.1's default-off switch, per-app "Threads off" and shared-pool changes are covered by static assertions and JSON parse checks (Playwright E2E has not been rerun).
 
 ## Known limitations
 
-- Real-device behavior depends on kernel nodes and vendor ROMs; start with `normal` → `detect` → observe, then try powersave / gaming / benchmark;
+- Real-device behavior depends on kernel nodes and vendor ROMs; start with `normal` → `detect` → observe, then try powersave / gaming / benchmark; built-in thread scheduling is off by default. If you only want an external module's thread-binding features, keep it off (Fnn still scales CPU / GPU / display / memory), but **do not enable an external CPU frequency scheduler at the same time** (fas-rs / Uperf / Scene tuning parts) — they will overwrite each other;
 - Refresh rate and touch sampling may be overridden by system services or use different nodes on some devices; Fnn writes whatever it can;
 - Memory tuning only touches six `/proc/sys/vm` parameters; vendor detection is display-only and failing detection affects nothing;
-- Thread affinity only applies in gaming mode. Thread scheduling uses `/system/bin/taskset -p` and polls via the daemon (1s when enabled), so it is not a kernel-level real-time hook. Role detection is name-based (main thread also by `tid==pid`); non-rule unknown threads only get promoted after 3 high-load windows; non-top-app threads never use big cores; thread names longer than 15 characters are truncated by Android; cpuset groups can be rewritten by vendor perf services and are re-applied by the guard;
+- **Built-in thread scheduling is experimental and off by default**; when enabled it only applies in gaming mode and is not adapted to every game (some Unity games may stutter — set them to "Threads off" or run `sched thread off`). Thread scheduling uses `/system/bin/taskset -p` and polls via the daemon (1s when enabled), so it is not a kernel-level real-time hook. Role detection is name-based (main thread also by `tid==pid`); non-rule UNKNOWN/WORK threads only get promoted after 3 high-load windows or consecutive spikes; non-top-app threads never use big cores; thread names longer than 15 characters are truncated by Android; cpuset groups can be rewritten by vendor perf services and are re-applied by the guard;
 - Per-app mode relies on `dumpsys` parsing and applies within the 4s poll interval; only user-installed third-party apps are auto-scanned (`pm list packages -3`); system apps need manual package entry; app labels fall back to package names if `app_process` is restricted;
-- The WebUI requires a host that injects the KernelSU `ksu` object (KernelSU / APatch natively; stock Magisk needs KsuWebUI / MMRL);
-- Modifying scheduling/frequencies increases power draw and heat; benchmark mode has a timeout. Do not enable fas-rs / Uperf / Scene CPU scheduling at the same time;
+- The WebUI requires a host that injects the KernelSU `ksu` object (KernelSU / APatch natively; stock Magisk needs KsuWebUI / MMRL); interface text supports Simplified Chinese and English;
+- Old single-cluster platforms (410 / 412 / 425 / 427 / 429) have no separate big-core cluster, so cpuset grouping and thread scheduling are skipped automatically; legacy kgsl GPUs without devfreq are tuned via `min_gpuclk` / `max_gpuclk`;
+- Modifying scheduling/frequencies increases power draw and heat; benchmark mode has a timeout. Do not enable fas-rs / Uperf / Scene CPU frequency scheduling at the same time;
 - Root is required. Flash at your own risk.
 
 ## License & statements
 
 - **License**: MIT, see [LICENSE](LICENSE), Copyright (c) 2026 hao553.
-- **Support scope**: **Qualcomm Snapdragon 4 Gen 1 (SM4375 / 4g1)** is verified on real hardware. **Snapdragon 4 Gen 2 (SM4450)**, **4s Gen 2 (SM4635)**, **4 Gen 4 (SM4450-AF)**, **4 Gen 5 (SM4850)** and **Snapdragon 6 Gen 5 (SM6850)** are pre-adapted from public specifications (**NOT verified on real devices**; behavior unknown). All official Gen-branded Snapdragon 4-series models are covered (there is no official 4 Gen 3). Other Snapdragon 4/6-series devices are not adapted; MediaTek, Mali, Kirin and other platforms are unsupported. Do not flash on unlisted devices.
+- **Support scope**: **Qualcomm Snapdragon 4 Gen 1 (SM4375 / 4g1)** is verified on real hardware. All Snapdragon 4-series models from 410 upward are pre-adapted from public specifications — 410 / 412 (MSM8916), 415 (MSM8929), 425 (MSM8917), 427 (MSM8920), 429 (SDM429), 430 (MSM8937), 435 (MSM8940), 439 (SDM439), 450 (SDM450), 460 (SM4250), 480 (SM4350), 480+ (SM4350-AC), 4 Gen 2 (SM4450), 4s Gen 2 (SM4635), 4 Gen 4 (SM4450-AF), 4 Gen 5 (SM4850) — along with every Gen-branded 6-series model: 6 Gen 1 (SM6450), 6 Gen 3 (SM6475), 6 Gen 4 (SM6650), 6 Gen 5 (SM6850), 6s 4G Gen 1 (SM6115-AC), 6s 4G Gen 2 (SM6225-AF), 6s Gen 3 (SM6375), 6s Gen 4 (SM6435-AA) (all **NOT verified on real devices** except 4 Gen 1; behavior unknown). Qualcomm never released a 4 Gen 3, and there is no 6 Gen 2. Other Snapdragon 4/6-series devices are not adapted; MediaTek, Mali, Kirin and other platforms are unsupported. Do not flash on unlisted devices.
 - **Feedback**: for testing, new-device adaptation, or bug reports, contact **861741279@qq.com**.
 - **AI assistance statement**: part of the code and documentation was generated with AI tools; requirements, parameters, tests and real-device verification were completed and reviewed by the author.
 - **Disclaimer**: this module modifies CPU/GPU frequencies, refresh rate, touch sampling, memory vm parameters and thread affinity, and requires root. You assume all risks of flashing and use; back up first and make sure you know how to run `sched restore` or uninstall the module. Do not enable it together with other performance schedulers (fas-rs / Uperf / Scene CPU scheduling, etc.).

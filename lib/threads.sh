@@ -2,12 +2,14 @@
 # 线程级亲和性（仅 profile 设置 THREAD_ENABLED=1 时生效，当前为 gaming）
 #
 # 两种模式（gaming.conf 的 THREAD_MODE）：
-#   auto  自动选核（默认，v1.1.0）：只针对当前前台 App 的 top-app 线程，采取
+#   auto  自动选核（默认，v1.2.1 通用共享池）：只针对当前前台 App 的 top-app 线程，采取
 #         “保守分层 + 通用角色规则 + 仅补漏动态采样”：
 #           规则命中线程优先按 threads.conf 固定绑定；
-#           MAIN（主线程/UnityMain/GameThread）→ 最高大核 7，RENDER（RenderThread 等）→ 次高大核 6，
-#           每角色最多 1 个；WORK/LOW/UNKNOWN 默认落小核；
-#           仅 UNKNOWN 且未命中规则的线程，连续高占用窗口才升共享大核 c3=[6,7]（最多 1 个）。
+#           MAIN（主线程/UnityMain/GameThread）与 RENDER（RenderThread 等）共享大核池 c3=[6,7]
+#           （不再独占 6/7，交给内核负载均衡），每角色最多 1 个；WORK/LOW/UNKNOWN 默认落小核；
+#           未命中规则的 UNKNOWN/WORK 线程：连续高占用均值达标，或连续短时尖峰（raw>=尖峰门槛），
+#           才升共享大核 c3（默认最多 1 个，Unity 游戏放宽到 2 个）；低负载回落 + 冷却。
+#           按引擎特征识别 Unity 游戏（UnityMain / UnityGfxDeviceW / FMOD / Job.Worker 等，不按包名）。
 #   rules 固定规则：完全按线程规则文件绑核（v1.0.x 行为），目标为规则里的包。
 #
 # 规则文件（默认 profiles/threads.conf；用户可在 conf/threads.conf 覆盖）每行一条：
@@ -21,6 +23,18 @@
 # 切离模式 / 关闭开关 / restore 时，恢复记录过的线程到全部 CPU 并清理状态。
 
 # 把 CPU 编号列表（空格分隔）转成 taskset 需要的十六进制掩码
+# 内置线程调度总开关：state/thread_engine 优先，其次 conf/sched.conf 的 THREAD_ENGINE_ENABLED
+#   开启（默认）= Fnn 自己写 cpuset 分组并绑定线程；关闭 = 不写 cpuset、不绑线程（恢复基线），
+#   方便用户自行安装其他线程调度模块（CPU / GPU / 显示 / 内存仍由 Fnn 调）
+thread_engine_enabled() {
+  local _v=${THREAD_ENGINE_ENABLED:-0}
+  [ -f "$STATE_THREAD_ENGINE" ] && _v=$(read_val "$STATE_THREAD_ENGINE")
+  case "$_v" in
+    1|on|true|yes) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 thread_cpus_to_mask() {
   local _list _c _mask=0 _any=0
   _list=$(cpuset_expand "$1" 2>/dev/null) || _list=$1
@@ -72,6 +86,10 @@ thread_load_rules() {
   TH_ACTIVE_RULES_FILE=""
   [ -r "$_file" ] || return 1
   cpuset_clusters || return 1
+  if [ "$CPUSET_LITTLE" = "$CPUSET_BIG" ]; then
+    log "WARN 单一 CPU 集群（无独立大核），线程调度不启用"
+    return 1
+  fi
   THREAD_MASK_ALL=$(thread_cpus_to_mask "$CPUSET_LITTLE $CPUSET_BIG") || return 1
   [ -n "$THREAD_MASK_ALL" ] || return 1
 
@@ -415,7 +433,7 @@ thread_rules_cycle() {
 #   rules|规则文件
 #   旧版 v1.0.x 直接存规则文件路径（按 rules 处理）
 thread_active_parse() {
-  local _v _tag _a _b _c _d _e _f _g _h _i _j _k _l
+  local _v _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n
   TH_ACTIVE_MODE=""
   TH_ACTIVE_RULES=""
   TH_ACTIVE_TOP=2
@@ -429,12 +447,14 @@ thread_active_parse() {
   TH_ACTIVE_DYN_DOWN_PCT=10
   TH_ACTIVE_DYN_DOWN_WIN=2
   TH_ACTIVE_DYN_MAX=1
+  TH_ACTIVE_SPIKE_PCT=60
+  TH_ACTIVE_SPIKE_WINDOWS=2
   [ -f "$STATE_THREAD_ACTIVE" ] || return 1
   _v=$(read_val "$STATE_THREAD_ACTIVE")
   [ -n "$_v" ] || return 1
   case "$_v" in
     auto\|*)
-      IFS='|' read -r _tag _a _b _c _d _e _f _g _h _i _j _k _l <<EOF
+      IFS='|' read -r _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n <<EOF
 $_v
 EOF
       TH_ACTIVE_MODE=auto
@@ -451,6 +471,8 @@ EOF
       case "$_j" in ''|*[!0-9]*) ;; *) TH_ACTIVE_DYN_DOWN_PCT=$_j ;; esac
       case "$_k" in ''|*[!0-9]*) ;; *) TH_ACTIVE_DYN_DOWN_WIN=$_k ;; esac
       case "$_l" in ''|*[!0-9]*) ;; *) TH_ACTIVE_DYN_MAX=$_l ;; esac
+      case "$_m" in ''|*[!0-9]*) ;; *) TH_ACTIVE_SPIKE_PCT=$_m ;; esac
+      case "$_n" in ''|*[!0-9]*) ;; *) TH_ACTIVE_SPIKE_WINDOWS=$_n ;; esac
       ;;
     rules\|*)
       TH_ACTIVE_MODE=rules
@@ -469,11 +491,11 @@ thread_active_write() {
   local _rules=${THREAD_ACTIVE_RULES:-}
   [ -n "$_rules" ] || _rules="-"
   if [ "${THREAD_ACTIVE_MODE:-rules}" = "auto" ]; then
-    printf 'auto|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$_rules" \
+    printf 'auto|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$_rules" \
       "${THREAD_ACTIVE_TOP:-2}" "${THREAD_ACTIVE_PCT:-5}" "${THREAD_ACTIVE_CONFIRM:-2}" "${THREAD_ACTIVE_GUARD:-1}" \
       "${THREAD_ACTIVE_DYN_WIN:-3}" "${THREAD_ACTIVE_DYN_WIN_PCT:-25}" "${THREAD_ACTIVE_DYN_AVG_PCT:-35}" \
       "${THREAD_ACTIVE_MIGRATE:-3}" "${THREAD_ACTIVE_DYN_DOWN_PCT:-10}" "${THREAD_ACTIVE_DYN_DOWN_WIN:-2}" \
-      "${THREAD_ACTIVE_DYN_MAX:-1}" > "$STATE_THREAD_ACTIVE.tmp"
+      "${THREAD_ACTIVE_DYN_MAX:-1}" "${THREAD_ACTIVE_SPIKE_PCT:-60}" "${THREAD_ACTIVE_SPIKE_WINDOWS:-2}" > "$STATE_THREAD_ACTIVE.tmp"
   else
     printf 'rules|%s' "$_rules" > "$STATE_THREAD_ACTIVE.tmp"
   fi
@@ -485,6 +507,10 @@ thread_active_write() {
 thread_auto_prepare_masks() {
   local _c _m
   cpuset_clusters || return 1
+  if [ "$CPUSET_LITTLE" = "$CPUSET_BIG" ]; then
+    log "WARN 单一 CPU 集群（无独立大核），线程调度不启用"
+    return 1
+  fi
   THREAD_MASK_ALL=$(thread_cpus_to_mask "$CPUSET_LITTLE $CPUSET_BIG") || return 1
   THREAD_MASK_LITTLE=$(thread_cpus_to_mask "$CPUSET_LITTLE") || return 1
   [ -n "$THREAD_MASK_ALL" ] && [ -n "$THREAD_MASK_LITTLE" ] || return 1
@@ -584,6 +610,29 @@ thread_list_nth() {
       printf '%s' "$_x"
       return 0
     fi
+  done
+  return 1
+}
+
+# 引擎特征识别（不按包名枚举）：Unity 游戏进程会出现的线程名特征
+thread_comm_is_unity() {
+  case "${1:-}" in
+    UnityMain*|*UnityGfxDeviceW*|*FMOD*|*Job.Worker*|UnityChoreograph*|*UnityChoreographer*)
+      return 0 ;;
+  esac
+  return 1
+}
+
+# 扫描 TH_PIDS 各进程的线程名，命中 Unity 特征返回 0
+thread_detect_unity_pids() {
+  local _pid _td _comm
+  for _pid in $TH_PIDS; do
+    for _td in "$SCHED_PROC/$_pid/task"/*; do
+      [ -r "$_td/comm" ] || continue
+      _comm=""
+      IFS= read -r _comm < "$_td/comm" 2>/dev/null || :
+      thread_comm_is_unity "$_comm" && return 0
+    done
   done
   return 1
 }
@@ -699,13 +748,21 @@ thread_auto_cycle() {
   local _cur_main="" _cur_main_s=-1 _cur_render="" _cur_render_s=-1
   local _keep_dyn="" _cand_dyn="" _cand_avg=-1 _dyn_tid=""
   local _role _cg _up _usum _dn _lchg _pcomm _avg _app _rm _sm _rest _prev_ticks _prev_sm _newbig _oldbig
-  local _dwin _dwp _dap _ddp _ddw _dmig _dmax
+  local _dwin _dwp _dap _ddp _ddw _dmig _dmax _spk_pct _spk_win _spk _keep_list _keep_n _cand_ids _slots _best _best_s _score _cand _new _s
 
   ensure_dirs || return 1
   [ -f "$STATE_THREAD_ACTIVE" ] || return 1
   thread_auto_prepare_masks || { log "WARN 自动线程选核：无法探测大小核"; return 1; }
   thread_collect_auto_pids
   _target=$TH_AUTO_TARGET
+  TH_UNITY_MODE=0
+
+  # 按应用「不接管线程」：该应用在前台时释放全部绑定，线程交还系统默认调度，不写 affinity
+  if [ -n "$_target" ] && type app_thread_is_nothread >/dev/null 2>&1 && app_thread_is_nothread "$_target"; then
+    thread_release_all
+    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp"
+    return 0
+  fi
 
   if [ -z "$_target" ] || [ -z "$TH_PIDS" ]; then
     thread_release_all
@@ -744,10 +801,16 @@ thread_auto_cycle() {
     return 0
   fi
 
+  # 1.2) 引擎特征：线程名出现 UnityMain / UnityGfxDeviceW / FMOD / Job.Worker 等 → Unity 游戏（不按包名）
+  for _tid in $TH_CUR_TIDS; do
+    eval "_comm=\${TH_CUR_COMM_${_tid}}"
+    if thread_comm_is_unity "$_comm"; then TH_UNITY_MODE=1; break; fi
+  done
+
   # 1.5) 清理当前 tid 的旧缓存：daemon 常驻时防止 tid 复用 / 线程退出后残留变量污染
   for _tid in $TH_CUR_TIDS; do
     eval "TH_PREV_TICKS_${_tid}=\"\"; TH_PREV_SMOOTH_${_tid}=0; TH_PREV_COMM_${_tid}=\"\""
-    eval "TH_PREV_UP_${_tid}=0; TH_PREV_USUM_${_tid}=0; TH_PREV_DN_${_tid}=0; TH_PREV_LCHG_${_tid}=0"
+    eval "TH_PREV_UP_${_tid}=0; TH_PREV_USUM_${_tid}=0; TH_PREV_DN_${_tid}=0; TH_PREV_LCHG_${_tid}=0; TH_PREV_SPK_${_tid}=0"
     eval "TH_APP_${_tid}=\"\"; TH_APPCOMM_${_tid}=\"\""
   done
 
@@ -756,7 +819,7 @@ thread_auto_cycle() {
   if [ -s "$STATE_THREAD_SAMPLE" ]; then
     {
       IFS='|' read -r _prev_total _prev_target _prev_ts
-      while IFS='|' read -r _tid _ticks _i _comm _role _up _usum _dn _lchg || [ -n "$_tid" ]; do
+      while IFS='|' read -r _tid _ticks _i _comm _role _up _usum _dn _lchg _spk || [ -n "$_tid" ]; do
         case "$_tid" in ''|*[!0-9]*) continue ;; esac
         eval "TH_PREV_TICKS_${_tid}=\"$_ticks\""
         eval "TH_PREV_SMOOTH_${_tid}=\"${_i:-0}\""
@@ -765,6 +828,7 @@ thread_auto_cycle() {
         eval "TH_PREV_USUM_${_tid}=\"${_usum:-0}\""
         eval "TH_PREV_DN_${_tid}=\"${_dn:-0}\""
         eval "TH_PREV_LCHG_${_tid}=\"${_lchg:-0}\""
+        eval "TH_PREV_SPK_${_tid}=\"${_spk:-0}\""
         TH_PREV_TIDS="${TH_PREV_TIDS}${TH_PREV_TIDS:+ }$_tid"
       done
     } < "$STATE_THREAD_SAMPLE"
@@ -870,7 +934,8 @@ thread_auto_cycle() {
     case " $_reserved " in *" $_c "*) ;; *) _free="${_free}${_free:+ }$_c" ;; esac
   done
 
-  # 7) 高角色（仅未命中规则且 cgroup=top-app）：MAIN→最高大核，RENDER→次高大核；每角色最多 1 个
+  # 7) 高角色（仅未命中规则且 cgroup=top-app）：MAIN / RENDER 共享大核池 c3=[6,7]，
+  #    不再各自独占单核 6/7（交给内核负载均衡）；每角色最多 1 个，防止其它线程污染大核
   _cur_main="" _cur_main_s=-1
   for _tid in $TH_CUR_TIDS; do
     eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _sm=\${TH_SMOOTH_${_tid}:-0}; _app=\${TH_APP_${_tid}:-}; _cg=\${TH_CG_${_tid}:-1}"
@@ -878,7 +943,7 @@ thread_auto_cycle() {
     case "$_app" in
       ''|*[!0-9a-fA-F]*) ;;
       *)
-        if [ "$_app" != "$THREAD_MASK_LITTLE" ] && [ $((0x$_app)) -ne 0 ] && [ $((0x$_app & THREAD_MASK_LITTLE_DEC)) -eq 0 ]; then
+        if [ "$_app" = "$THREAD_MASK_BIG" ] || { [ "$_app" != "$THREAD_MASK_LITTLE" ] && [ $((0x$_app)) -ne 0 ] && [ $((0x$_app & THREAD_MASK_LITTLE_DEC)) -eq 0 ]; }; then
           _cur_main=$_tid; break
         fi ;;
     esac
@@ -886,14 +951,8 @@ thread_auto_cycle() {
       _cur_main=$_tid; _cur_main_s=$_sm
     fi
   done
-  if [ -n "$_cur_main" ] && [ -n "$_free" ]; then
-    _c=$(thread_list_nth "$TH_BIG_ORDER" 1) || _c=""
-    _c=$(thread_alloc_core "$_c" "$_free") || _c=""
-    if [ -n "$_c" ]; then
-      eval "_m=\${TH_BIG_MASK_${_c}}"
-      eval "TH_WANT_${_cur_main}=\"$_m\""
-      _free=$(thread_list_remove "$_c" "$_free")
-    fi
+  if [ -n "$_cur_main" ]; then
+    eval "TH_WANT_${_cur_main}=\"$THREAD_MASK_BIG\""
   fi
 
   if [ "${TH_ACTIVE_GUARD:-1}" = "1" ]; then
@@ -904,7 +963,7 @@ thread_auto_cycle() {
       case "$_app" in
         ''|*[!0-9a-fA-F]*) ;;
         *)
-          if [ "$_app" != "$THREAD_MASK_LITTLE" ] && [ $((0x$_app)) -ne 0 ] && [ $((0x$_app & THREAD_MASK_LITTLE_DEC)) -eq 0 ]; then
+          if [ "$_app" = "$THREAD_MASK_BIG" ] || { [ "$_app" != "$THREAD_MASK_LITTLE" ] && [ $((0x$_app)) -ne 0 ] && [ $((0x$_app & THREAD_MASK_LITTLE_DEC)) -eq 0 ]; }; then
             _cur_render=$_tid; break
           fi ;;
       esac
@@ -912,20 +971,15 @@ thread_auto_cycle() {
         _cur_render=$_tid; _cur_render_s=$_sm
       fi
     done
-    if [ -n "$_cur_render" ] && [ -n "$_free" ]; then
-      _c=$(thread_list_nth "$TH_BIG_ORDER" 2) || _c=$(thread_list_nth "$TH_BIG_ORDER" 1) || _c=""
-      _c=$(thread_alloc_core "$_c" "$_free") || _c=""
-      if [ -n "$_c" ]; then
-        eval "_m=\${TH_BIG_MASK_${_c}}"
-        eval "TH_WANT_${_cur_render}=\"$_m\""
-        _free=$(thread_list_remove "$_c" "$_free")
-      fi
+    if [ -n "$_cur_render" ]; then
+      eval "TH_WANT_${_cur_render}=\"$THREAD_MASK_BIG\""
     fi
   fi
 
-  # 8) 动态补漏：仅未命中规则 + 角色 UNKNOWN + cgroup=top-app
-  #    连续 THREAD_DYN_WINDOWS 窗 raw>=WIN_PCT 且均值>=AVG_PCT 才升共享大核 c3；
-  #    已升者 raw<DOWN_PCT 连续 DOWN_WINDOWS 窗且冷却到期才收回；最多 DYN_MAX 个
+  # 8) 动态补漏：未命中规则 + 角色 UNKNOWN/WORK + cgroup=top-app
+  #    常规：连续 DYN_WIN 窗 raw>=WIN_PCT 且均值>=AVG_PCT 才升共享大核 c3；
+  #    尖峰：连续 SPIKE_WIN 窗 raw>=SPIKE_PCT 也可临时升 c3（WORK 只走尖峰路径，UNKNOWN 两者均可）；
+  #    已升者低负载连续 DOWN_WIN 窗且冷却到期才收回；最多 DYN_MAX 个（Unity 游戏共享池放宽到 2）
   _dwin=${TH_ACTIVE_DYN_WIN:-3}
   _dwp=${TH_ACTIVE_DYN_WIN_PCT:-25}
   _dap=${TH_ACTIVE_DYN_AVG_PCT:-35}
@@ -933,18 +987,24 @@ thread_auto_cycle() {
   _ddw=${TH_ACTIVE_DYN_DOWN_WIN:-2}
   _dmig=${TH_ACTIVE_MIGRATE:-3}
   _dmax=${TH_ACTIVE_DYN_MAX:-1}
-  _keep_dyn="" _cand_dyn="" _cand_avg=-1
+  _spk_pct=${TH_ACTIVE_SPIKE_PCT:-60}
+  _spk_win=${TH_ACTIVE_SPIKE_WINDOWS:-2}
+  [ "$_dmax" -ge 1 ] || _dmax=1
+  [ "$_dmax" -le 2 ] || _dmax=2
+  if [ "${TH_UNITY_MODE:-0}" = "1" ] && [ "$_dmax" -lt 2 ]; then _dmax=2; fi
+  _keep_list="" _keep_n=0 _cand_ids=" "
   for _tid in $TH_CUR_TIDS; do
     eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _raw=\${TH_RAW_${_tid}:-0}; _comm=\${TH_CUR_COMM_${_tid}}; _app=\${TH_APP_${_tid}:-}; _cg=\${TH_CG_${_tid}:-1}"
-    [ -z "$_rm" ] && [ "$_role" = "UNKNOWN" ] && [ "$_cg" = "0" ] || continue
+    [ -z "$_rm" ] && { [ "$_role" = "UNKNOWN" ] || [ "$_role" = "WORK" ]; } && [ "$_cg" = "0" ] || continue
     case "$_raw" in ''|*[!0-9]*) _raw=0 ;; esac
-    eval "_up=\${TH_PREV_UP_${_tid}:-0}; _usum=\${TH_PREV_USUM_${_tid}:-0}; _dn=\${TH_PREV_DN_${_tid}:-0}; _lchg=\${TH_PREV_LCHG_${_tid}:-0}"
+    eval "_up=\${TH_PREV_UP_${_tid}:-0}; _usum=\${TH_PREV_USUM_${_tid}:-0}; _dn=\${TH_PREV_DN_${_tid}:-0}; _lchg=\${TH_PREV_LCHG_${_tid}:-0}; _spk=\${TH_PREV_SPK_${_tid}:-0}"
     eval "_pcomm=\${TH_PREV_COMM_${_tid}:-}"
     case "$_up" in ''|*[!0-9]*) _up=0 ;; esac
     case "$_usum" in ''|*[!0-9]*) _usum=0 ;; esac
     case "$_dn" in ''|*[!0-9]*) _dn=0 ;; esac
     case "$_lchg" in ''|*[!0-9]*) _lchg=0 ;; esac
-    [ "$_pcomm" = "$_comm" ] || { _up=0; _usum=0; _dn=0; _lchg=0; }
+    case "$_spk" in ''|*[!0-9]*) _spk=0 ;; esac
+    [ "$_pcomm" = "$_comm" ] || { _up=0; _usum=0; _dn=0; _lchg=0; _spk=0; }
     if [ "$_raw" -ge "$_dwp" ]; then
       _up=$((_up + 1)); _usum=$((_usum + _raw))
       if [ "$_up" -gt "$_dwin" ]; then
@@ -953,27 +1013,58 @@ thread_auto_cycle() {
     else
       _up=0; _usum=0
     fi
+    if [ "$_raw" -ge "$_spk_pct" ]; then
+      _spk=$((_spk + 1))
+      [ "$_spk" -le 30 ] || _spk=30
+    else
+      _spk=0
+    fi
     _avg=0; [ "$_up" -gt 0 ] && _avg=$((_usum / _up))
     if [ "$_raw" -lt "$_ddp" ]; then _dn=$((_dn + 1)); else _dn=0; fi
-    eval "TH_DYN_UP_${_tid}=\"$_up\"; TH_DYN_USUM_${_tid}=\"$_usum\"; TH_DYN_DN_${_tid}=\"$_dn\"; TH_LCHG_${_tid}=\"$_lchg\""
+    eval "TH_DYN_UP_${_tid}=\"$_up\"; TH_DYN_USUM_${_tid}=\"$_usum\"; TH_DYN_DN_${_tid}=\"$_dn\"; TH_LCHG_${_tid}=\"$_lchg\"; TH_DYN_SPK_${_tid}=\"$_spk\""
     if [ "$_app" = "$THREAD_MASK_BIG" ]; then
       if [ "$_dn" -ge "$_ddw" ] && [ $((_now - _lchg)) -ge "$_dmig" ]; then
         :   # 持续低占用 + 冷却到期：保持默认小核（确认后收回）
-      else
-        [ -z "$_keep_dyn" ] && _keep_dyn=$_tid
+      elif [ "$_keep_n" -lt "$_dmax" ]; then
+        _keep_list="${_keep_list}${_keep_list:+ }$_tid"
+        _keep_n=$((_keep_n + 1))
       fi
-    elif [ "$_up" -ge "$_dwin" ] && [ "$_avg" -ge "$_dap" ] && [ $((_now - _lchg)) -ge "$_dmig" ]; then
-      if [ -z "$_cand_dyn" ] || [ "$_avg" -gt "$_cand_avg" ] || \
-         { [ "$_avg" -eq "$_cand_avg" ] && [ "$_tid" -lt "$_cand_dyn" ]; }; then
-        _cand_dyn=$_tid; _cand_avg=$_avg
+    else
+      _cand=0 _score=0
+      if [ "$_spk" -ge "$_spk_win" ]; then
+        _cand=1; _score=$_raw
+      elif [ "$_role" = "UNKNOWN" ] && [ "$_up" -ge "$_dwin" ] && [ "$_avg" -ge "$_dap" ]; then
+        _cand=1; _score=$_avg
+      fi
+      if [ "$_cand" = "1" ] && [ $((_now - _lchg)) -ge "$_dmig" ]; then
+        _cand_ids="${_cand_ids}${_tid} "
+        eval "TH_CSCORE_${_tid}=\"$_score\""
       fi
     fi
   done
-  _dyn_tid=""
-  if [ "$_dmax" -ge 1 ]; then
-    if [ -n "$_keep_dyn" ]; then _dyn_tid=$_keep_dyn; else _dyn_tid=$_cand_dyn; fi
-  fi
-  [ -n "$_dyn_tid" ] && eval "TH_WANT_${_dyn_tid}=\"$THREAD_MASK_BIG\""
+  # 候选中按分数（同分取小 tid）补满剩余名额
+  _slots=$((_dmax - _keep_n))
+  while [ "$_slots" -gt 0 ]; do
+    _best="" _best_s=-1
+    for _tid in $_cand_ids; do
+      eval "_s=\${TH_CSCORE_${_tid}:-0}"
+      case "$_s" in ''|*[!0-9]*) _s=0 ;; esac
+      if [ "$_s" -gt "$_best_s" ] || { [ "$_s" -eq "$_best_s" ] && { [ -z "$_best" ] || [ "$_tid" -lt "$_best" ]; }; }; then
+        _best=$_tid; _best_s=$_s
+      fi
+    done
+    [ -n "$_best" ] || break
+    eval "TH_WANT_${_best}=\"$THREAD_MASK_BIG\""
+    _new=" "
+    for _tid in $_cand_ids; do
+      [ "$_tid" = "$_best" ] || _new="${_new}${_tid} "
+    done
+    _cand_ids=$_new
+    _slots=$((_slots - 1))
+  done
+  for _tid in $_keep_list; do
+    eval "TH_WANT_${_tid}=\"$THREAD_MASK_BIG\""
+  done
 
   # 9) 规则最终覆盖（规则 > 角色 > 动态 > 小核）
   for _tid in $TH_CUR_TIDS; do
@@ -1133,8 +1224,8 @@ thread_auto_cycle() {
     for _tid in $TH_CUR_TIDS; do
       eval "_ticks=\${TH_CUR_TICKS_${_tid}}; _i=\${TH_SMOOTH_${_tid}}; _comm=\${TH_CUR_COMM_${_tid}}"
       eval "_role=\${TH_ROLE_${_tid}:-UNKNOWN}; _up=\${TH_DYN_UP_${_tid}:-0}; _usum=\${TH_DYN_USUM_${_tid}:-0}"
-      eval "_dn=\${TH_DYN_DN_${_tid}:-0}; _lchg=\${TH_LCHG_${_tid}:-0}"
-      printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$_tid" "$_ticks" "$_i" "$_comm" "$_role" "$_up" "$_usum" "$_dn" "$_lchg"
+      eval "_dn=\${TH_DYN_DN_${_tid}:-0}; _lchg=\${TH_LCHG_${_tid}:-0}; _spk=\${TH_DYN_SPK_${_tid}:-0}"
+      printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$_tid" "$_ticks" "$_i" "$_comm" "$_role" "$_up" "$_usum" "$_dn" "$_lchg" "$_spk"
     done
   } > "$_tmp_sample" 2>/dev/null && mv -f "$_tmp_sample" "$STATE_THREAD_SAMPLE"
 
@@ -1198,12 +1289,16 @@ thread_disable() {
 # apply_mode 调用：读取配置、准备线程功能
 # 成功时设置 THREAD_ACTIVE=1 及 THREAD_ACTIVE_* 全局值；返回 1 表示未启用或不可用
 thread_prepare() {
-  local _file _mode _top _pct _conf _guard _dwin _dwp _dap _mig _ddp _ddw _dmax
+  local _file _mode _top _pct _conf _guard _dwin _dwp _dap _mig _ddp _ddw _dmax _spk_pct _spk_win
   THREAD_ACTIVE=0
   THREAD_ACTIVE_MODE=""
   THREAD_ACTIVE_RULES=""
   TH_ACTIVE_MODE=""
   TH_ACTIVE_RULES=""
+  if ! thread_engine_enabled; then
+    log "内置线程调度已关闭（使用外部线程模块），跳过线程准备"
+    return 1
+  fi
   [ "${THREAD_ENABLED:-0}" = "1" ] || return 1
   if ! command -v taskset >/dev/null 2>&1; then
     log "WARN 未找到 taskset，线程功能不启用（退回 cpuset 分组）"
@@ -1251,7 +1346,15 @@ thread_prepare() {
   [ "$_ddw" -ge 1 ] || _ddw=2
   _dmax=${THREAD_DYN_MAX:-1}
   case "$_dmax" in ''|*[!0-9]*) _dmax=1 ;; esac
-  [ "$_dmax" -le 4 ] || _dmax=1
+  [ "$_dmax" -ge 1 ] || _dmax=1
+  [ "$_dmax" -le 2 ] || _dmax=2
+  _spk_pct=${THREAD_SPIKE_PCT:-60}
+  case "$_spk_pct" in ''|*[!0-9]*) _spk_pct=60 ;; esac
+  [ "$_spk_pct" -le 100 ] || _spk_pct=60
+  _spk_win=${THREAD_SPIKE_WINDOWS:-2}
+  case "$_spk_win" in ''|*[!0-9]*) _spk_win=2 ;; esac
+  [ "$_spk_win" -ge 1 ] || _spk_win=2
+  [ "$_spk_win" -le 10 ] || _spk_win=2
 
   if [ "$_mode" = "rules" ]; then
     _file=$(thread_rules_path 2>/dev/null) || {
@@ -1295,6 +1398,8 @@ thread_prepare() {
   THREAD_ACTIVE_DYN_DOWN_PCT=$_ddp
   THREAD_ACTIVE_DYN_DOWN_WIN=$_ddw
   THREAD_ACTIVE_DYN_MAX=$_dmax
+  THREAD_ACTIVE_SPIKE_PCT=$_spk_pct
+  THREAD_ACTIVE_SPIKE_WINDOWS=$_spk_win
   THREAD_ACTIVE=1
   # 让 activate 识别模式
   TH_ACTIVE_MODE=$_mode
@@ -1315,6 +1420,10 @@ thread_sync_mode() {
 # 守护进程轮询入口：以 state/thread_active 记录的配置为准
 thread_runtime_poll() {
   local _force=${1:-0}
+  if ! thread_engine_enabled; then
+    thread_disable
+    return 0
+  fi
   [ -f "$STATE_THREAD_ACTIVE" ] || return 0
   thread_active_parse || { thread_disable; return 0; }
   if ! command -v taskset >/dev/null 2>&1; then
@@ -1407,6 +1516,10 @@ cmd_thread() {
   case "$_sub" in
     status|'') ;;
     apply)
+      if ! thread_engine_enabled; then
+        err "内置线程调度已关闭（可用 sched thread on 重新开启）"
+        return 1
+      fi
       if [ ! -f "$STATE_THREAD_ACTIVE" ]; then
         err "线程功能未启用（请先切到 gaming 等启用线程调节的模式）"
         return 1
@@ -1415,7 +1528,29 @@ cmd_thread() {
       say "已重新应用线程调度"
       _sub=status
       ;;
-    *) err "用法: sched thread [status|apply]"; return 2 ;;
+    on|off)
+      if [ "$_sub" = "on" ]; then
+        printf '%s' 1 > "$STATE_THREAD_ENGINE"
+        if reapply_current; then
+          say "内置线程调度: 已开启"
+          grep '^线程' "$STATE_SUMMARY" 2>/dev/null
+        else
+          say "内置线程调度: 已开启（还没有激活任何模式，切一次模式后生效）"
+        fi
+      else
+        printf '%s' 0 > "$STATE_THREAD_ENGINE"
+        # 立即解除已绑定线程并恢复 cpuset 基线，不等下一次切模式
+        thread_disable
+        cpuset_restore
+        if reapply_current; then
+          say "内置线程调度: 已关闭（使用外部线程模块；cpuset 与线程绑定已恢复）"
+          grep '^线程' "$STATE_SUMMARY" 2>/dev/null
+        else
+          say "内置线程调度: 已关闭（使用外部线程模块；cpuset 与线程绑定已恢复，切模式后也不会再写入）"
+        fi
+      fi
+      return 0 ;;
+    *) err "用法: sched thread [status|apply|on|off]"; return 2 ;;
   esac
 
   _mode=$(read_val "$STATE_MODE_APPLIED")
@@ -1431,6 +1566,11 @@ cmd_thread() {
   fi
 
   say "== Fnn 线程调度 =="
+  if thread_engine_enabled; then
+    say "线程调度引擎: 内置（开）"
+  else
+    say "线程调度引擎: 已关闭（使用外部线程模块；不写 cpuset、不绑定线程）"
+  fi
   if [ "$_active" = "1" ]; then
     say "状态: 已启用（当前模式 ${_mode:-?}）"
   else
@@ -1439,9 +1579,9 @@ cmd_thread() {
   if [ "$_mactive" = "auto" ]; then
     say "模式: 自动选核"
     if [ "$_active" = "1" ]; then
-      say "自动参数: 采样 1s · 角色规则 开 · 动态 ${TH_ACTIVE_DYN_WIN}窗/单窗≥${TH_ACTIVE_DYN_WIN_PCT}%/均值≥${TH_ACTIVE_DYN_AVG_PCT}% → 共享大核 c3 · 降级 ${TH_ACTIVE_DYN_DOWN_WIN}窗 · 迁移冷却 ${TH_ACTIVE_MIGRATE}s · 动态上限 ${TH_ACTIVE_DYN_MAX} · 渲染保护 $([ "$TH_ACTIVE_GUARD" = "1" ] && printf '开' || printf '关')"
+      say "自动参数: 采样 1s · 角色规则 开 · 动态 ${TH_ACTIVE_DYN_WIN}窗/单窗≥${TH_ACTIVE_DYN_WIN_PCT}%/均值≥${TH_ACTIVE_DYN_AVG_PCT}% · 尖峰≥${TH_ACTIVE_SPIKE_PCT:-60}%×${TH_ACTIVE_SPIKE_WINDOWS:-2}窗 → 共享大核 c3 · 降级 ${TH_ACTIVE_DYN_DOWN_WIN}窗 · 迁移冷却 ${TH_ACTIVE_MIGRATE}s · 动态上限 ${TH_ACTIVE_DYN_MAX}（Unity 2） · 渲染保护 $([ "$TH_ACTIVE_GUARD" = "1" ] && printf '开' || printf '关')"
       if thread_auto_prepare_masks 2>/dev/null; then
-        say "大核映射: 主 CPU $(thread_list_nth "$TH_BIG_ORDER" 1) (mask $THREAD_MASK_BIG_MAIN) / 渲染 CPU $(thread_list_nth "$TH_BIG_ORDER" 2) (mask $THREAD_MASK_BIG_RENDER)"
+        say "大核共享池: CPU $(printf '%s' "$CPUSET_BIG" | awk '{for(i=NF;i>=1;i--) printf "%s%s", (i<NF?" ":""), $i}') (mask $THREAD_MASK_BIG)（MAIN/RENDER 共享，不再独占 6/7）"
       fi
       if [ -s "$STATE_THREAD_SAMPLE" ]; then
         IFS='|' read -r _ticks _target _i < "$STATE_THREAD_SAMPLE"
@@ -1484,6 +1624,9 @@ cmd_thread() {
     thread_collect_auto_pids
     if [ -n "$TH_PIDS" ]; then
       say "目标进程: $TH_PIDS"
+      if thread_detect_unity_pids; then
+        say "引擎特征: Unity（游戏共享池 c3，动态上限 2）"
+      fi
     else
       say "目标进程: 未检测到"
     fi

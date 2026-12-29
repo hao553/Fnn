@@ -341,6 +341,9 @@ teardown_auto_proc() {
 }
 
 # ================= 用例 =================
+# 测试默认打开内置线程调度（出厂默认是关；13e 单独验证默认关与开关行为）
+mkdir -p "$SCHED_HOME/state"
+printf '1' > "$SCHED_HOME/state/thread_engine"
 
 # ---- 1. normal ----
 run mode normal
@@ -432,7 +435,7 @@ check_eq "gaming schedutil down=20000" 20000 "$(cat "$P0/schedutil/down_rate_lim
 check_eq "gaming schedutil hispeed 小核(100%→1800000)" 1800000 "$(cat "$P0/schedutil/hispeed_freq")"
 check_eq "gaming schedutil hispeed 大核(100%→2000000)" 2000000 "$(cat "$P6/schedutil/hispeed_freq")"
 check_eq "gaming schedutil boost=1" 1 "$(cat "$P6/schedutil/boost")"
-check_eq "gaming gpu min(显式 700MHz 锁定→700000000)" 700000000 "$(cat "$GPU/devfreq/min_freq")"
+check_eq "gaming gpu min(70%→590000000)" 590000000 "$(cat "$GPU/devfreq/min_freq")"
 check_eq "gaming gpu max=700000000" 700000000 "$(cat "$GPU/devfreq/max_freq")"
 check_eq "gaming adrenoboost=2" 2 "$(cat "$GPU/adrenoboost")"
 check_eq "gaming 触控游戏模式=1" 1 "$(cat "$SCHED_SYS_ROOT/class/touch/touch_dev/game_mode")"
@@ -533,19 +536,20 @@ run mode gaming
 check_eq "auto: 退出码" 0 "$LAST_RC"
 check_contains "auto: 摘要自动选核" "线程调度: 已启用（自动选核 / 4 条固定规则 · 前台 com.example.game，当前绑定 4 个线程）" "$OUT"
 # 角色规则：启用即绑定（force + 目标切换确认）：MAIN→7(80)、RENDER→6(40)、WORK/UNKNOWN→小核(3f)
-check_eq "auto 角色: UnityMain(MAIN)→大核7(80)" "80" "$(cat "$MOCK_STATE/affinity/5000")"
-check_eq "auto 角色: RenderThread(RENDER)→大核6(40)" "40" "$(cat "$MOCK_STATE/affinity/5002")"
+check_eq "auto 角色: UnityMain(MAIN)→共享大核池 c0" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "auto 角色: RenderThread(RENDER)→共享大核池 c0" "c0" "$(cat "$MOCK_STATE/affinity/5002")"
 check_eq "auto 角色: Worker(WORK)→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5001")"
 check_eq "auto 角色: Loader(UNKNOWN)→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
 run thread
 check_eq "auto thread 退出码" 0 "$LAST_RC"
 check_contains "auto thread 模式行" "模式: 自动选核" "$OUT"
-check_contains "auto thread 自动参数" "采样 1s · 角色规则 开 · 动态 3窗/单窗≥25%/均值≥35% → 共享大核 c3 · 降级 2窗 · 迁移冷却 3s · 动态上限 1 · 渲染保护 开" "$OUT"
-check_contains "auto thread 大核映射" "大核映射: 主 CPU 7 (mask 80) / 渲染 CPU 6 (mask 40)" "$OUT"
+check_contains "auto thread 自动参数" "采样 1s · 角色规则 开 · 动态 3窗/单窗≥25%/均值≥35% · 尖峰≥60%×2窗 → 共享大核 c3 · 降级 2窗 · 迁移冷却 3s · 动态上限 1（Unity 2） · 渲染保护 开" "$OUT"
+check_contains "auto thread 大核共享池" "大核共享池: CPU 7 6 (mask c0)" "$OUT"
+check_contains "auto thread 引擎特征" "引擎特征: Unity（游戏共享池 c3，动态上限 2）" "$OUT"
 check_contains "auto thread 前台" "前台: com.example.game" "$OUT"
 check_contains "auto thread 目标进程" "目标进程: 5000" "$OUT"
-check_contains "auto thread 状态记录" "tid=5000  mask=80  UnityMain" "$OUT"
-check_contains "auto thread 状态记录2" "tid=5002  mask=40  RenderThread" "$OUT"
+check_contains "auto thread 状态记录" "tid=5000  mask=c0  UnityMain" "$OUT"
+check_contains "auto thread 状态记录2" "tid=5002  mask=c0  RenderThread" "$OUT"
 check_not_contains "auto thread 采样展示不串字段" "UnityMain|" "$OUT"
 run json
 check_contains "auto json mode/target" '"mode":"auto"' "$OUT"
@@ -560,13 +564,15 @@ mock_total 201600
 set_auto_thread 5004 "LateThread" 0 0
 run thread apply
 check_eq "auto 新线程: 立即落小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5004" 2>/dev/null)"
-check_eq "auto 新线程: UnityMain 不变(80)" "80" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "auto 新线程: UnityMain 不变(c0)" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
 
-# WORK 角色高占用（3 窗 100%）也不升大核
+# WORK 角色连续尖峰（raw>=60%）2 窗即可临时升共享大核 c3（不再只靠均值门槛）
 mock_total 203200; set_auto_thread 5001 "Worker Thread" 200 0; run thread apply
+check_eq "尖峰1窗: WORK 仍小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5001")"
 mock_total 204800; set_auto_thread 5001 "Worker Thread" 400 0; run thread apply
+check_eq "尖峰2窗: 待确认仍 3f" "3f" "$(cat "$MOCK_STATE/affinity/5001")"
 mock_total 206400; set_auto_thread 5001 "Worker Thread" 600 0; run thread apply
-check_eq "角色: WORK 高占用仍小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/5001")"
+check_eq "尖峰: WORK 确认后升共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5001")"
 
 # 未知线程动态：连续 3 窗 raw=50% 才候选；pending 1 轮不换绑；第 2 轮确认升共享大核 c0
 mock_total 208000; set_auto_thread 5003 "Loader" 100 0; run thread apply
@@ -590,7 +596,7 @@ check_eq "降级窗2: 仍 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
 tn
 mock_total 217600; run thread apply
 check_eq "降级窗3: 待确认仍 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
-check_contains "降级窗3: pending 不再含 5003" "1|5000:80,5002:40" "$(cat "$SCHED_HOME/state/thread_pending" 2>/dev/null)"
+check_contains "降级窗3: pending 不再含 5003" "1|5000:c0,5002:c0" "$(cat "$SCHED_HOME/state/thread_pending" 2>/dev/null)"
 tn
 mock_total 219200; run thread apply
 check_eq "降级窗4: 确认后收回 3f" "3f" "$(cat "$MOCK_STATE/affinity/5003")"
@@ -707,7 +713,7 @@ check_eq "门控: 不可读 + oom_score_adj=200 不上大核" "3f" "$(cat "$MOCK
 run_alt "$TMP/profiles-norules" mode normal
 printf '0' > "$TMP/proc/5000/oom_score_adj"
 run_alt "$TMP/profiles-norules" mode gaming
-check_eq "门控: 不可读 + oom_score_adj=0 允许上大核" "80" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "门控: 不可读 + oom_score_adj=0 允许上大核" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
 run_alt "$TMP/profiles-norules" mode normal
 teardown_auto_proc
 
@@ -769,8 +775,8 @@ run thread apply
 check_eq "旧格式兼容: 首轮退出码" 0 "$LAST_RC"
 run thread apply
 check_eq "旧格式兼容: 次轮退出码" 0 "$LAST_RC"
-check_eq "旧格式兼容: MAIN 80" "80" "$(cat "$MOCK_STATE/affinity/5000")"
-check_eq "旧格式兼容: RENDER 40" "40" "$(cat "$MOCK_STATE/affinity/5002")"
+check_eq "旧格式兼容: MAIN c0" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "旧格式兼容: RENDER c0" "c0" "$(cat "$MOCK_STATE/affinity/5002")"
 run thread
 check_contains "旧 active 缺字段走默认" "动态 3窗/单窗≥25%/均值≥35%" "$OUT"
 run mode normal
@@ -980,6 +986,9 @@ check_eq "restore cpuset top-app=0-7" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-a
 check_eq "restore cpuset foreground=0-5" "0-5" "$(cat "$SCHED_DEV_ROOT/cpuset/foreground/cpus")"
 check_eq "restore cpuset background=0-3" "0-3" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
 check_eq "restore 删除 cpuset 基线文件" 0 "$([ -f "$SCHED_HOME/state/cpuset_baseline" ] && echo 1 || echo 0)"
+# restore 会删除 state/thread_engine；后续用例继续验证内置线程调度
+mkdir -p "$SCHED_HOME/state"
+printf '1' > "$SCHED_HOME/state/thread_engine"
 
 # ---- 9. 内置调度：始终自己写 CPU/GPU，也不改外部管理器文件 ----
 mkdir -p "$SCHED_DEV_ROOT/fas_rs" "$SCHED_SDCARD/Android/yc/uperf"
@@ -1257,7 +1266,7 @@ check_contains "json normal 大核 profile" '"big":{"governor":"schedutil","min"
 check_contains "json normal gpu profile" '"gpu":{"governor":"msm-adreno-tz","min":400000000,"max":700000000,"adrenoboost":"0","force_on":false}' "$OUT"
 check_contains "json normal vm 全默认" '"vm":["","","","","",""]' "$OUT"
 check_contains "json gaming 小核 profile" '"gaming":{"label":"游戏","little":{"governor":"schedutil","min":1500000,"max":1800000,"up_limit":"500","down_limit":"20000","hispeed":1800000,"boost":"1"}' "$OUT"
-check_contains "json gaming gpu profile" '"gpu":{"governor":"msm-adreno-tz","min":700000000,"max":700000000,"adrenoboost":"2","force_on":false}' "$OUT"
+check_contains "json gaming gpu profile" '"gpu":{"governor":"msm-adreno-tz","min":590000000,"max":700000000,"adrenoboost":"2","force_on":false}' "$OUT"
 check_contains "json gaming vm" '"vm":["60","15","5","300","2000","120"]' "$OUT"
 check_contains "json powersave 小核 profile" '"powersave":{"label":"省电","little":{"governor":"schedutil","min":300000,"max":1100000,"up_limit":"2000","down_limit":"5000","hispeed":1100000,"boost":"0"}' "$OUT"
 check_contains "json powersave 大核 profile" '"big":{"governor":"schedutil","min":500000,"max":1300000,"up_limit":"2000","down_limit":"5000","hispeed":1300000,"boost":"0"}' "$OUT"
@@ -1279,7 +1288,7 @@ check_eq "json 只读：不改 mode_applied" normal "$(cat "$SCHED_HOME/state/mo
 _json_log_after=$(wc -c < "$SCHED_HOME/log/sched.log" 2>/dev/null | tr -d ' ')
 check_eq "json 只读：不写日志" "$_json_log_before" "$_json_log_after"
 if command -v python3 >/dev/null 2>&1; then
-  _json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["profiles"]["gaming"]["gpu"]["min"]==700000000 and d["state"]["mode_applied"]=="normal" and d["profiles"]["normal"]["little"]["max"]==1800000 and d["profiles"]["normal"]["gpu"]["max"]==700000000 and d["profiles"]["powersave"]["gpu"]["max"]==410000000 and d["profiles"]["gaming"]["cpuset"]["enabled"] is True and d["profiles"]["gaming"]["cpuset"]["top_app"]=="big" and d["profiles"]["gaming"]["cpuset"]["background"]=="little:4-5" and d["profiles"]["normal"]["cpuset"]["enabled"] is False and d["thread"]["enabled"] is False and d["thread"]["rules"]==0 and d["state"]["foreground"]=="com.android.launcher3" and "manager" not in d and len(d["installed"])==3 and d["installed_at"]>0 and d["labels"]["com.tencent.mm"]=="微信" and len(d["apps"])==3 and all(a["mode"]=="normal" for a in d["apps"]); print("ok")' 2>/dev/null)
+  _json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["profiles"]["gaming"]["gpu"]["min"]==590000000 and d["state"]["mode_applied"]=="normal" and d["profiles"]["normal"]["little"]["max"]==1800000 and d["profiles"]["normal"]["gpu"]["max"]==700000000 and d["profiles"]["powersave"]["gpu"]["max"]==410000000 and d["profiles"]["gaming"]["cpuset"]["enabled"] is True and d["profiles"]["gaming"]["cpuset"]["top_app"]=="big" and d["profiles"]["gaming"]["cpuset"]["background"]=="little:4-5" and d["profiles"]["normal"]["cpuset"]["enabled"] is False and d["thread"]["enabled"] is False and d["thread"]["rules"]==0 and d["state"]["foreground"]=="com.android.launcher3" and "manager" not in d and len(d["installed"])==3 and d["installed_at"]>0 and d["labels"]["com.tencent.mm"]=="微信" and len(d["apps"])==3 and all(a["mode"]=="normal" for a in d["apps"]); print("ok")' 2>/dev/null)
   check_eq "json 可被标准解析器解析" ok "$_json_ok"
 fi
 # 带应用规则时 json 同步反映
@@ -1355,6 +1364,105 @@ OUT=$(MOCK_SOC_MODEL=UNKNOWN MOCK_BOARD_PLATFORM=malabar sh "$SCHED" detect 2>&1
 check_contains "detect 按代号 malabar 识别 sm4850" "sm4850" "$OUT"
 check_contains "新平台标注未真机验证" "未真机验证" "$OUT"
 cp "$TMP/machine.bak" "$SCHED_SYS_ROOT/devices/soc0/machine"
+
+# ---- 13b-2. 骁龙 4 系 410 及以上老平台识别（均按公开规格预填，未真机验证）----
+cp "$SCHED_SYS_ROOT/devices/soc0/machine" "$TMP/machine.bak"
+_plat_check() { # 描述 machine 期望id [board_platform]
+  printf '%s\n' "$2" > "$SCHED_SYS_ROOT/devices/soc0/machine"
+  if [ -n "$4" ]; then
+    OUT=$(MOCK_SOC_MODEL=UNKNOWN MOCK_BOARD_PLATFORM="$4" sh "$SCHED" detect 2>&1)
+  else
+    OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+  fi
+  check_contains "detect 识别 $1" "平台: $3 - " "$OUT"
+  check_contains "$1 标注未真机验证" "未真机验证" "$OUT"
+}
+_plat_check "骁龙 410/412 (MSM8916)" "Qualcomm Technologies, Inc. MSM8916" "msm8916"
+_plat_check "骁龙 415 (MSM8929)" "Qualcomm Technologies, Inc. MSM8929" "msm8929"
+_plat_check "骁龙 415 按代号 msm8939" "Qualcomm Technologies, Inc. Unknown" "msm8929" "msm8939"
+_plat_check "骁龙 425 (MSM8917)" "Qualcomm Technologies, Inc. MSM8917" "msm8917"
+_plat_check "骁龙 427 (MSM8920)" "Qualcomm Technologies, Inc. MSM8920" "msm8920"
+_plat_check "骁龙 429 (SDM429)" "Qualcomm Technologies, Inc. SDM429" "sdm429"
+_plat_check "骁龙 430 (MSM8937)" "Qualcomm Technologies, Inc. MSM8937" "msm8937"
+_plat_check "骁龙 435 (MSM8940)" "Qualcomm Technologies, Inc. MSM8940" "msm8940"
+_plat_check "骁龙 439 (SDM439)" "Qualcomm Technologies, Inc. SDM439" "sdm439"
+_plat_check "骁龙 450 (SDM450)" "Qualcomm Technologies, Inc. SDM450" "sdm450"
+_plat_check "骁龙 460 (SM4250)" "Qualcomm Technologies, Inc. SM4250" "sm4250"
+_plat_check "骁龙 460 按代号 atoll" "Qualcomm Technologies, Inc. Unknown" "sm4250" "atoll"
+_plat_check "骁龙 480 (SM4350)" "Qualcomm Technologies, Inc. SM4350" "sm4350"
+_plat_check "骁龙 480+ (SM4350-AC)" "Qualcomm Technologies, Inc. SM4350-AC" "sm4350-ac"
+printf 'Qualcomm Technologies, Inc. Snapdragon 480+\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "Snapdragon 480+ 识别为 sm4350-ac" "平台: sm4350-ac - " "$OUT"
+check_not_contains "Snapdragon 480+ 不误判为 sm4350" "平台: sm4350 - " "$OUT"
+printf 'Qualcomm Technologies, Inc. SM4350\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_not_contains "SM4350 不误判为 sm4350-ac" "平台: sm4350-ac - " "$OUT"
+cp "$TMP/machine.bak" "$SCHED_SYS_ROOT/devices/soc0/machine"
+
+# ---- 13b-3. 骁龙 6 系全部带 Gen 型号识别（均按公开规格预填，未真机验证）----
+cp "$SCHED_SYS_ROOT/devices/soc0/machine" "$TMP/machine.bak"
+_plat_check "骁龙 6 Gen 1 (SM6450)" "Qualcomm Technologies, Inc. SM6450" "sm6450"
+_plat_check "骁龙 6 Gen 3 (SM6475)" "Qualcomm Technologies, Inc. SM6475" "sm6475"
+_plat_check "骁龙 6 Gen 4 (SM6650)" "Qualcomm Technologies, Inc. SM6650" "sm6650"
+_plat_check "骁龙 6 Gen 5 (SM6850)" "Qualcomm Technologies, Inc. SM6850" "sm6850"
+_plat_check "骁龙 6s 4G Gen 1 (SM6115)" "Qualcomm Technologies, Inc. SM6115" "sm6115"
+_plat_check "骁龙 6s 4G Gen 2 (SM6225)" "Qualcomm Technologies, Inc. SM6225" "sm6225"
+_plat_check "骁龙 6s Gen 3 (SM6375)" "Qualcomm Technologies, Inc. SM6375" "sm6375"
+_plat_check "骁龙 6s Gen 4 (SM6435)" "Qualcomm Technologies, Inc. SM6435" "sm6435"
+printf 'Qualcomm Technologies, Inc. Snapdragon 6 Gen 4\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "Snapdragon 6 Gen 4 识别为 sm6650" "平台: sm6650 - " "$OUT"
+check_contains "sm6650 对应骁龙 6 Gen 4" "Snapdragon 6 Gen 4" "$OUT"
+check_contains "sm6650 标注未真机验证" "未真机验证" "$OUT"
+printf 'Qualcomm Technologies, Inc. Snapdragon 6s Gen 3\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "Snapdragon 6s Gen 3 识别为 sm6375" "平台: sm6375 - " "$OUT"
+printf 'Qualcomm Technologies, Inc. Snapdragon 6s 4G Gen 1\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "Snapdragon 6s 4G Gen 1 识别为 sm6115" "平台: sm6115 - " "$OUT"
+check_not_contains "Snapdragon 6s 4G Gen 1 不误判为 6s Gen 4" "平台: sm6435 - " "$OUT"
+printf 'Qualcomm Technologies, Inc. Snapdragon 6s Gen 2\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "Snapdragon 6s Gen 2 识别为 sm6225" "平台: sm6225 - " "$OUT"
+printf 'Qualcomm Technologies, Inc. Snapdragon 6 Gen 1\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "Snapdragon 6 Gen 1 识别为 sm6450" "平台: sm6450 - " "$OUT"
+printf 'Qualcomm Technologies, Inc. Unknown\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN MOCK_BOARD_PLATFORM=parrot sh "$SCHED" detect 2>&1)
+check_not_contains "板级代号 parrot 不误判为 sm6450" "平台: sm6450 - " "$OUT"
+cp "$TMP/machine.bak" "$SCHED_SYS_ROOT/devices/soc0/machine"
+
+# ---- 13c. 单集群（无独立大核）与老 kgsl（无 devfreq）自动降级 ----
+mv "$P6" "$TMP/policy6.bak"
+cp "$SCHED_DEV_ROOT/cpuset/top-app/cpus" "$TMP/cpuset_top.bak"
+cp "$SCHED_DEV_ROOT/cpuset/background/cpus" "$TMP/cpuset_bg.bak"
+run mode gaming
+check_eq "单集群: gaming 退出码" 0 "$LAST_RC"
+check_eq "单集群: 不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "单集群: cpuset top-app 保持原值" "$(cat "$TMP/cpuset_top.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
+check_eq "单集群: cpuset background 保持原值" "$(cat "$TMP/cpuset_bg.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
+check_contains "单集群: 日志记录跳过" "单一 CPU 集群" "$(cat "$SCHED_HOME/log/sched.log" 2>/dev/null)"
+run mode normal
+
+mv "$GPU/devfreq" "$TMP/gpu_devfreq.bak"
+printf '305000000\n' > "$GPU/min_gpuclk"
+printf '700000000\n' > "$GPU/max_gpuclk"
+printf 'msm-adreno-tz\n' > "$GPU/governor"
+run mode gaming
+check_eq "老 kgsl: gaming max_gpuclk 锁最高" 700000000 "$(cat "$GPU/max_gpuclk")"
+check_eq "老 kgsl: gaming min_gpuclk 70%→590MHz" 590000000 "$(cat "$GPU/min_gpuclk")"
+run mode powersave
+check_eq "老 kgsl: powersave max_gpuclk 27%→410MHz" 410000000 "$(cat "$GPU/max_gpuclk")"
+run mode normal
+check_eq "老 kgsl: normal max_gpuclk 100%→700MHz" 700000000 "$(cat "$GPU/max_gpuclk")"
+rm -f "$GPU/min_gpuclk" "$GPU/max_gpuclk" "$GPU/governor"
+mv "$TMP/gpu_devfreq.bak" "$GPU/devfreq"
+mv "$TMP/policy6.bak" "$P6"
+run mode gaming
+check_eq "恢复双集群: thread_active 重新生成" "yes" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+run mode normal
+
 # GPU 改为百分比后，新平台按自己的频点表锁最高档（模拟 SM4850：最高 840MHz）
 cp "$GPU/gpu_available_frequencies" "$TMP/gpu_avail.bak"
 cp "$GPU/devfreq/available_frequencies" "$TMP/gpu_devfreq_avail.bak"
@@ -1362,7 +1470,7 @@ printf '840000000 700000000 600000000 500000000 400000000 305000000\n' > "$GPU/g
 printf '305000000 400000000 500000000 600000000 700000000 840000000\n' > "$GPU/devfreq/available_frequencies"
 run mode gaming
 check_eq "新平台 gaming GPU 锁最高档 840MHz" 840000000 "$(cat "$GPU/devfreq/max_freq")"
-check_eq "新平台 gaming GPU 下限 840MHz" 840000000 "$(cat "$GPU/devfreq/min_freq")"
+check_eq "新平台 gaming GPU 下限 70%→700MHz" 700000000 "$(cat "$GPU/devfreq/min_freq")"
 run mode normal
 check_eq "新平台 normal GPU 上限 100%→840MHz" 840000000 "$(cat "$GPU/devfreq/max_freq")"
 run mode powersave
@@ -1373,6 +1481,150 @@ cp "$TMP/gpu_devfreq_avail.bak" "$GPU/devfreq/available_frequencies"
 run mode gaming
 check_eq "恢复 SM4375 频点表后 gaming GPU=700MHz" 700000000 "$(cat "$GPU/devfreq/max_freq")"
 run mode normal
+
+# ---- 13d. 三集群（模拟 6 Gen 4：4×A520 0-3 + 3×A720 4-6 + 1×A720 7）----
+P4="$SCHED_SYS_ROOT/devices/system/cpu/cpufreq/policy4"
+cp -a "$P6" "$P4"
+mkdir -p "$TMP/sm6650_p6"
+for _f in related_cpus cpuinfo_min_freq cpuinfo_max_freq scaling_available_frequencies scaling_min_freq scaling_max_freq; do
+  cp "$P6/$_f" "$TMP/sm6650_p6/$_f"
+done
+cp "$P0/related_cpus" "$TMP/sm6650_p0_rel.bak"
+printf '0 1 2 3\n' > "$P0/related_cpus"
+printf '4 5 6\n' > "$P4/related_cpus"
+printf '7\n' > "$P6/related_cpus"
+printf '1500000\n' > "$P4/cpuinfo_min_freq"
+printf '2200000\n' > "$P4/cpuinfo_max_freq"
+printf '1500000 1800000 2000000 2200000\n' > "$P4/scaling_available_frequencies"
+printf '1500000\n' > "$P4/scaling_min_freq"
+printf '2200000\n' > "$P4/scaling_max_freq"
+printf '1600000\n' > "$P6/cpuinfo_min_freq"
+printf '2300000\n' > "$P6/cpuinfo_max_freq"
+printf '1600000 1800000 1900000 2000000 2100000 2300000\n' > "$P6/scaling_available_frequencies"
+run mode gaming
+check_eq "三集群: gaming 退出码" 0 "$LAST_RC"
+check_eq "三集群: 中间集群 governor=schedutil" schedutil "$(cat "$P4/scaling_governor")"
+check_eq "三集群: 中间集群 max 100%→2.2GHz" 2200000 "$(cat "$P4/scaling_max_freq")"
+check_eq "三集群: 中间集群 min 100%→2.2GHz" 2200000 "$(cat "$P4/scaling_min_freq")"
+check_eq "三集群: 最高集群 max 100%→2.3GHz" 2300000 "$(cat "$P6/scaling_max_freq")"
+check_eq "三集群: 小核 max 100%→1.8GHz" 1800000 "$(cat "$P0/scaling_max_freq")"
+check_eq "三集群: thread_active 已生成" "yes" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+OUT=$(sh "$SCHED" thread 2>&1)
+check_contains "三集群: 大核共享池含中间集群" "大核共享池: CPU 7 6 5 4 (mask f0)" "$OUT"
+run mode normal
+check_eq "三集群: normal 中间集群 governor=schedutil" schedutil "$(cat "$P4/scaling_governor")"
+rm -rf "$P4"
+cp "$TMP/sm6650_p0_rel.bak" "$P0/related_cpus"
+for _f in related_cpus cpuinfo_min_freq cpuinfo_max_freq scaling_available_frequencies scaling_min_freq scaling_max_freq; do
+  cp "$TMP/sm6650_p6/$_f" "$P6/$_f"
+done
+run mode normal
+
+# ---- 13e. 内置线程调度总开关（默认关，实验性；sched thread on|off）----
+run mode normal
+rm -f "$SCHED_HOME/state/thread_engine"
+run thread status
+check_contains "线程开关: 默认显示已关闭" "线程调度引擎: 已关闭" "$OUT"
+run mode gaming
+check_eq "线程开关: 默认 gaming 退出码" 0 "$LAST_RC"
+check_eq "线程开关: 默认 gaming 不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "线程开关: 默认 gaming cpuset top-app 保持原值" "$(cat "$TMP/cpuset_top.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
+check_eq "线程开关: 默认 gaming cpuset background 保持原值" "$(cat "$TMP/cpuset_bg.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
+check_contains "线程开关: 默认 gaming 摘要标记线程调度已关闭" "线程调度: 已关闭" "$(cat "$SCHED_HOME/state/summary.txt")"
+check_contains "线程开关: 默认 detect 显示外部线程模块" "外部线程模块" "$(sh "$SCHED" detect 2>&1)"
+check_eq "线程开关: 默认不影响 gaming 大核上限" 2000000 "$(cat "$P6/scaling_max_freq")"
+check_eq "线程开关: 默认不影响 gaming 小核上限" 1800000 "$(cat "$P0/scaling_max_freq")"
+check_eq "线程开关: 默认不影响 gaming GPU 下限" 590000000 "$(cat "$GPU/devfreq/min_freq")"
+check_eq "线程开关: 默认不影响 gaming GPU 上限" 700000000 "$(cat "$GPU/devfreq/max_freq")"
+OUT=$(sh "$SCHED" json 2>&1)
+_json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["switches"]["thread"] is False and d["thread"]["enabled"] is False; print("ok")' 2>/dev/null)
+check_eq "线程开关: 默认 json switches.thread=false" "ok" "$_json_ok"
+run thread apply
+check_eq "线程开关: 关闭时 thread apply 拒绝" 1 "$LAST_RC"
+check_contains "线程开关: apply 提示已关闭" "内置线程调度已关闭" "$OUT"
+run thread on
+check_eq "线程开关: on 退出码" 0 "$LAST_RC"
+check_eq "线程开关: on 后 thread_engine=1" "1" "$(cat "$SCHED_HOME/state/thread_engine")"
+check_eq "线程开关: on 后 gaming 生成 thread_active" "yes" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "线程开关: on 后 cpuset top-app=all(0-7)" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
+OUT=$(sh "$SCHED" json 2>&1)
+_json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["switches"]["thread"] is True and d["thread"]["enabled"] is True; print("ok")' 2>/dev/null)
+check_eq "线程开关: on 后 json switches.thread=true" "ok" "$_json_ok"
+run thread off
+check_eq "线程开关: off 退出码" 0 "$LAST_RC"
+check_eq "线程开关: 写入 state/thread_engine=0" "0" "$(cat "$SCHED_HOME/state/thread_engine")"
+check_eq "线程开关: off 后不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "线程开关: off 后清理 thread_sample" "no" "$([ -f "$SCHED_HOME/state/thread_sample" ] && echo yes || echo no)"
+check_eq "线程开关: off 后清理 thread_applied" "no" "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo yes || echo no)"
+check_eq "线程开关: off 后 cpuset top-app 恢复原值" "$(cat "$TMP/cpuset_top.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
+check_eq "线程开关: off 后 cpuset background 恢复原值" "$(cat "$TMP/cpuset_bg.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
+check_contains "线程开关: off 输出提示" "内置线程调度: 已关闭" "$OUT"
+run mode gaming
+check_eq "线程开关: off 下切 gaming 仍不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+run mode normal
+check_eq "线程开关: 回到 normal 后清理 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+run thread on
+check_eq "线程开关: 无激活模式时也能打开" "1" "$(cat "$SCHED_HOME/state/thread_engine")"
+run thread off
+check_eq "线程开关: 无激活模式时也能关闭" "0" "$(cat "$SCHED_HOME/state/thread_engine")"
+rm -f "$SCHED_HOME/state/thread_engine"
+
+# ---- 13f. 按应用「不接管线程」/ 火影推荐 / Unity 引擎特征 ----
+setup_auto_proc
+mock_total 300000
+export THREAD_NOW=1700005000
+printf '1' > "$SCHED_HOME/state/thread_engine"
+run mode gaming
+check_eq "不接管线程: 初始 UnityMain 绑定共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
+run app set com.example.game gaming
+run app nothread com.example.game on
+check_eq "不接管线程: 退出码" 0 "$LAST_RC"
+check_contains "不接管线程: 规则保留模式并加第三列" "com.example.game|gaming|nothread" "$(cat "$SCHED_HOME/conf/apps.conf")"
+run app list
+check_contains "不接管线程: app list 标记" "com.example.game → gaming（不接管线程）" "$OUT"
+OUT=$(sh "$SCHED" json 2>&1)
+check_contains "不接管线程: json 带 nothread 标记" '"pkg":"com.example.game","mode":"gaming","nothread":true' "$OUT"
+run thread apply
+check_eq "不接管线程: 释放 UnityMain→ff" "ff" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "不接管线程: 释放 RenderThread→ff" "ff" "$(cat "$MOCK_STATE/affinity/5002")"
+check_eq "不接管线程: 释放 Worker→ff" "ff" "$(cat "$MOCK_STATE/affinity/5001")"
+check_eq "不接管线程: 释放 Loader→ff" "ff" "$(cat "$MOCK_STATE/affinity/5003")"
+check_eq "不接管线程: 清理 thread_applied" "no" "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo yes || echo no)"
+check_eq "不接管线程: 清理 thread_sample" "no" "$([ -f "$SCHED_HOME/state/thread_sample" ] && echo yes || echo no)"
+check_eq "不接管线程: 清理 thread_pending" "no" "$([ -f "$SCHED_HOME/state/thread_pending" ] && echo yes || echo no)"
+mock_total 301600; run thread apply
+check_eq "不接管线程: 重复轮询不写 affinity(保持 ff)" "ff" "$(cat "$MOCK_STATE/affinity/5000")"
+run app nothread com.example.game off
+check_eq "恢复接管线程: 退出码" 0 "$LAST_RC"
+check_contains "恢复接管线程: 规则回到两列" "com.example.game|gaming" "$(cat "$SCHED_HOME/conf/apps.conf")"
+check_not_contains "恢复接管线程: 移除 nothread 列" "com.example.game|gaming|nothread" "$(cat "$SCHED_HOME/conf/apps.conf")"
+run thread apply
+check_eq "恢复接管线程: UnityMain 重新绑定 c0" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
+run app del com.example.game
+run mode normal
+rm -f "$SCHED_HOME/conf/apps.conf"
+teardown_auto_proc
+
+# 火影忍者手游扫描默认推荐：gaming|nothread
+mkdir -p "$SCHED_HOME/conf"
+printf 'com.tencent.KiHan\n' > "$SCHED_HOME/state/app_installed"
+_ki_out=$(SCHED_ROOT="$ROOT" sh -c '. "$SCHED_ROOT/lib/common.sh" 2>/dev/null; . "$SCHED_ROOT/lib/app.sh"; app_fill_defaults; cat "$APP_RULES_FILE"' 2>/dev/null)
+check_contains "火影推荐: 扫描默认 gaming|nothread" "com.tencent.KiHan|gaming|nothread" "$_ki_out"
+rm -f "$SCHED_HOME/conf/apps.conf"
+printf 'com.example.game\ncom.example.json\ncom.tencent.mm\n' > "$SCHED_HOME/state/app_installed"
+
+# FMOD 特征同样识别为 Unity 游戏（不依赖 UnityMain 线程名）
+setup_auto_proc
+printf 'FMOD Audio\n' > "$TMP/proc/5000/task/5000/comm"
+mock_total 310000
+export THREAD_NOW=1700006000
+run mode gaming
+OUT=$(sh "$SCHED" thread 2>&1)
+check_contains "引擎特征: FMOD 识别为 Unity" "引擎特征: Unity" "$OUT"
+run mode normal
+teardown_auto_proc
+unset THREAD_NOW
+rm -f "$SCHED_HOME/state/thread_engine"
 
 # ---- 14. WebUI 更新检查静态检查（无服务器，直连 GitHub 公开接口）----
 _web=$(cat "$ROOT/magisk/webroot/index.html")
@@ -1394,9 +1646,54 @@ check_contains "README_EN 含项目名" 'Fnn' "$(cat "$_en" 2>/dev/null)"
 check_contains "README_EN 含中文 README 链接" '[README.md](README.md)' "$(cat "$_en" 2>/dev/null)"
 check_contains "README 含英文版链接" '[English](README_EN.md)' "$(cat "$ROOT/README.md")"
 check_contains "README_EN 含反馈邮箱" '861741279@qq.com' "$(cat "$_en" 2>/dev/null)"
-check_contains "README_EN 版本 v1.1.4" 'v1.1.4' "$(cat "$_en" 2>/dev/null)"
-check_contains "module.prop 版本 v1.1.4" 'version=v1.1.4' "$_prop"
-check_contains "module.prop versionCode 22" 'versionCode=22' "$_prop"
+
+# ---- 17. v1.2.0 WebUI 中英文双语与全系 4 系适配静态检查 ----
+check_contains "WebUI 含头部语言切换按钮" 'id="lang-btn"' "$_web"
+check_contains "WebUI 含语言选项卡片" 'id="lang-chips"' "$_web"
+check_contains "WebUI 含 English 选项" 'data-lang="en"' "$_web"
+check_contains "WebUI 含英文模式标签" 'data-en="Performance mode"' "$_web"
+check_contains "WebUI 含英文状态摘要" 'data-en="Status summary"' "$_web"
+check_contains "WebUI 含语言切换逻辑" 'function applyLang' "$_web"
+check_contains "WebUI 语言设置持久化" "fnn_lang" "$_web"
+check_contains "WebUI 反馈卡片版本已更新" 'Fnn v1.2.1' "$_web"
+check_not_contains "WebUI 无旧版本号 v1.1.2" 'Fnn v1.1.2' "$_web"
+check_not_contains "WebUI 无旧版本号 v1.2.0" 'Fnn v1.2.0' "$_web"
+check_contains "README 标注 v1.2.1" 'v1.2.1' "$(cat "$ROOT/README.md")"
+check_contains "README_EN 标注 v1.2.1" 'v1.2.1' "$(cat "$ROOT/README_EN.md")"
+check_contains "module.prop 版本 v1.2.1" 'version=v1.2.1' "$_prop"
+check_contains "module.prop versionCode 24" 'versionCode=24' "$_prop"
+
+# ---- 17b. v1.2.1 内置线程调度开关静态检查 ----
+check_contains "WebUI 含内置线程调度开关" 'id="thread-switch"' "$_web"
+check_contains "WebUI 含英文线程调度标题" 'data-en="Built-in thread scheduling"' "$_web"
+check_contains "WebUI 线程开关调用 thread on/off" "'thread on' : 'thread off'" "$_web"
+check_contains "WebUI 状态页读取 switches.thread" 'sw.thread === false' "$_web"
+check_contains "WebUI 有线程开关事件绑定" "\$('thread-switch').addEventListener" "$_web"
+check_contains "web.awk 输出 switches.thread" 'thread_val' "$(cat "$ROOT/lib/web.awk")"
+check_contains "脚本含 thread_engine_enabled" 'thread_engine_enabled()' "$(cat "$ROOT/lib/threads.sh")"
+check_contains "脚本支持 THREAD_ENGINE_ENABLED 配置" 'THREAD_ENGINE_ENABLED' "$(cat "$ROOT/lib/common.sh")"
+check_contains "sched 帮助含 thread on|off" 'thread [status|apply|on|off]' "$(cat "$ROOT/sched")"
+check_contains "README 说明关闭内置线程调度" 'sched thread off' "$(cat "$ROOT/README.md")"
+check_contains "README_EN 说明关闭内置线程调度" 'sched thread off' "$(cat "$ROOT/README_EN.md")"
+
+# ---- 17c. v1.2.1 通用优化与按应用不接管线程静态检查 ----
+check_contains "WebUI 含按应用不接管线程选项" '不接管线程' "$_web"
+check_contains "WebUI 含线程策略下拉" 'select.rule-thread' "$_web"
+check_contains "WebUI 调用 app nothread" 'app nothread' "$_web"
+check_contains "WebUI 线程说明标记实验性" '实验性' "$_web"
+check_contains "WebUI 提示不要同开外部CPU调频" '外部 CPU 频率调度' "$_web"
+check_contains "threads.sh 共享大核池输出" '大核共享池' "$(cat "$ROOT/lib/threads.sh")"
+check_contains "threads.sh 尖峰参数" 'TH_ACTIVE_SPIKE_PCT' "$(cat "$ROOT/lib/threads.sh")"
+check_contains "threads.sh Unity 引擎特征" 'thread_comm_is_unity' "$(cat "$ROOT/lib/threads.sh")"
+check_contains "app.sh 不接管线程查询" 'app_thread_is_nothread' "$(cat "$ROOT/lib/app.sh")"
+check_contains "gaming.conf 尖峰参数" 'THREAD_SPIKE_PCT=60' "$(cat "$ROOT/profiles/gaming.conf")"
+check_contains "gaming.conf GPU 最低 70%" 'GPU_MIN_PCT=70' "$(cat "$ROOT/profiles/gaming.conf")"
+check_contains "common.sh 内置线程默认关" 'THREAD_ENGINE_ENABLED:=0' "$(cat "$ROOT/lib/common.sh")"
+check_contains "README 说明不接管线程" '不接管线程' "$(cat "$ROOT/README.md")"
+check_contains "README 说明不要同开外部CPU调频" '外部 CPU 频率调度' "$(cat "$ROOT/README.md")"
+check_contains "README_EN 说明 Threads off" 'Threads off' "$(cat "$ROOT/README_EN.md")"
+check_contains "README_EN 说明外部CPU调频提示" 'do not enable an external CPU frequency scheduler' "$(cat "$ROOT/README_EN.md")"
+check_contains "sched 帮助含 app nothread" 'nothread <包名> on|off' "$(cat "$ROOT/sched")"
 
 echo
 echo "==== 测试结果: PASS=$PASS FAIL=$FAIL ===="

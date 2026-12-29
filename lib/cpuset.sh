@@ -50,11 +50,24 @@ cpuset_expand() {
 
 # 探测大小核各自的 CPU 编号 → CPUSET_LITTLE / CPUSET_BIG（空格分隔，升序）
 cpuset_clusters() {
+  local _d _b
   detect_cpu_clusters || return 1
   CPUSET_LITTLE=$(cpuset_expand "$(read_list "$POLICY_LITTLE/related_cpus")")
   [ -n "$CPUSET_LITTLE" ] || CPUSET_LITTLE=$(cpuset_expand "$(read_list "$POLICY_LITTLE/affected_cpus")")
   CPUSET_BIG=$(cpuset_expand "$(read_list "$POLICY_BIG/related_cpus")")
   [ -n "$CPUSET_BIG" ] || CPUSET_BIG=$(cpuset_expand "$(read_list "$POLICY_BIG/affected_cpus")")
+  # 多于两个集群时（如 6 Gen 4 的 1+3+4），中间集群也并入大核列表
+  _b="$CPUSET_BIG"
+  for _d in "$SCHED_SYS"/devices/system/cpu/cpufreq/policy*; do
+    [ -d "$_d" ] || continue
+    [ "$_d" = "$POLICY_LITTLE" ] && continue
+    [ "$_d" = "$POLICY_BIG" ] && continue
+    _b="${_b} $(cpuset_expand "$(read_list "$_d/related_cpus")")"
+    _b="${_b} $(cpuset_expand "$(read_list "$_d/affected_cpus")")"
+  done
+  if [ -n "$CPUSET_LITTLE" ] && [ -n "$CPUSET_BIG" ]; then
+    CPUSET_BIG=$(printf '%s\n' $_b | sort -n -u | tr '\n' ' ')
+  fi
   [ -n "$CPUSET_LITTLE" ] && [ -n "$CPUSET_BIG" ]
 }
 
@@ -192,6 +205,10 @@ cpuset_apply() {
   local _root _g _spec _path _cpus _cur
   _root=$(cpuset_root) || { log "WARN 未找到 cpuset 目录，跳过线程亲和性调整"; return 1; }
   cpuset_clusters || { log "WARN 未探测到大小核 CPU 列表，跳过线程亲和性调整"; return 1; }
+  if [ "$CPUSET_LITTLE" = "$CPUSET_BIG" ]; then
+    log "WARN 单一 CPU 集群（无独立大核），跳过 cpuset 分组"
+    return 0
+  fi
   cpuset_baseline_save "$_root"
 
   for _g in $CPUSET_GROUPS; do

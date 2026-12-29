@@ -2,11 +2,11 @@
 # 平台描述：高通 骁龙 6 Gen 5（SM6850）
 #   适配状态：**未真机验证**。以下规格来自公开资料，具体机型的频点表 / 触控节点 /
 #   温控策略未知，实际表现不清楚；首次使用请先跑 `sched detect` 并自行小范围测试。
-#   CPU：4× Cortex-A78 @ 最高 2.6GHz（大核） + 4× Cortex-A55 @ 最高 2.0GHz（小核）
+#   CPU：4× Cortex-A720 @ 最高 2.6GHz（大核） + 4× Cortex-A520 @ 最高 2.0GHz（小核）
 #   GPU：Adreno 812（kgsl-3d0），最高频点公开资料未给出（运行时从频点表探测）
 #   屏幕：FHD+ 最高 144Hz（模式列表运行时解析，不写死）
 #   存储：LPDDR5-6400 / LPDDR4X + UFS 3.1（视机型）
-#   其他：4nm，支持 16GB 内存
+#   其他：台积电 4nm，2026 年 5 月发布，支持 16GB 内存
 #
 # 注意：该平台是 4 小核 + 4 大核（两个集群，与 SM4375 的 6+2 不同），
 # 模块的大小核识别、cpuset、线程调度都按真机 cpufreq 探测结果动态计算，不依赖核数写死。
@@ -17,7 +17,7 @@
 PLATFORM_ID="sm6850"
 PLATFORM_NAME="Qualcomm Snapdragon 6 Gen 5 (SM6850，未真机验证)"
 # 用于匹配 ro.soc.model / ro.board.platform / 设备树 model 等（扩展正则，忽略大小写）
-PLATFORM_MATCH="sm6850|sd6gen5|snapdragon 6 gen 5|6 gen 5"
+PLATFORM_MATCH="sm6850|sd6gen5|snapdragon 6 gen 5|(^|[^0-9a-z])6 gen 5"
 
 CPU_LITTLE_CORES=4
 CPU_BIG_CORES=4

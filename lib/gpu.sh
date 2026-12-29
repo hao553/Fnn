@@ -33,9 +33,13 @@ gpu_freq_list() {
 }
 
 pick_gpu_governor() {
-  local _want=$1 _avail _g
-  [ -n "${GPU_DEVFREQ:-}" ] || { printf '%s' "$_want"; return 0; }
-  _avail=$(read_list "$GPU_DEVFREQ/available_governors")
+  local _want=$1 _avail _g _dir
+  _dir="${GPU_DEVFREQ:-}"
+  if [ -z "$_dir" ] && [ -n "${GPU_BASE:-}" ] && [ -r "$GPU_BASE/available_governors" ]; then
+    _dir="$GPU_BASE"
+  fi
+  [ -n "$_dir" ] || { printf '%s' "$_want"; return 0; }
+  _avail=$(read_list "$_dir/available_governors")
   if [ -n "$_avail" ]; then
     for _g in $_want msm-adreno-tz simple_ondemand performance powersave; do
       case " $_avail " in
@@ -74,7 +78,7 @@ pick_gpu_mhz() {
 #   GPU_MIN_MHZ / GPU_MAX_MHZ 显式 MHz 目标（优先于百分比）：
 #     min 取 >= 目标的最低档；max 取 <= 目标的最高档（目标低于全部频点时取最低档）
 apply_gpu() {
-  local _list _lo _hi _min _max _gov _f _t _m
+  local _list _lo _hi _min _max _gov _f _t _m _gdir _kmin _kmax _kgov
   if ! find_gpu; then
     log "WARN 未发现 GPU 节点，跳过 GPU 调频"
     return 1
@@ -82,8 +86,17 @@ apply_gpu() {
   _list=$(gpu_freq_list)
   _lo=$(printf '%s\n' "$_list" | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -n | head -1)
   _hi=$(printf '%s\n' "$_list" | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -n | tail -1)
-  if [ -z "$_lo" ] || [ -z "$_hi" ] || [ -z "${GPU_DEVFREQ:-}" ]; then
-    log "WARN GPU 频点信息不完整（lo=$_lo hi=$_hi devfreq=${GPU_DEVFREQ:-无}），跳过"
+  # 目标节点：优先 devfreq；老 kgsl（无 devfreq）退回 max_gpuclk / min_gpuclk
+  if [ -n "${GPU_DEVFREQ:-}" ]; then
+    _gdir="$GPU_DEVFREQ"; _kmin="min_freq"; _kmax="max_freq"; _kgov="governor"
+  elif [ -n "${GPU_BASE:-}" ] && [ -e "$GPU_BASE/max_gpuclk" ]; then
+    _gdir="$GPU_BASE"; _kmin="min_gpuclk"; _kmax="max_gpuclk"; _kgov="governor"
+  else
+    log "WARN GPU 缺少 devfreq / max_gpuclk 节点，跳过 GPU 调频"
+    return 1
+  fi
+  if [ -z "$_lo" ] || [ -z "$_hi" ]; then
+    log "WARN GPU 频点信息不完整（lo=$_lo hi=$_hi dir=$_gdir），跳过"
     return 1
   fi
   _min=$(pick_freq "$_list" "$_lo" "$_hi" "$GPU_MIN_PCT" up)
@@ -115,18 +128,26 @@ apply_gpu() {
   if [ "$_min" -gt "$_max" ] 2>/dev/null; then _min=$_max; fi
 
   _gov=$(pick_gpu_governor "$GPU_GOVERNOR")
-  write_val "$GPU_DEVFREQ/governor" "$_gov" && guard_record "$GPU_DEVFREQ/governor" "$_gov"
-  # 安全顺序：min 放最低 → 写 max → 写目标 min
-  write_val "$GPU_DEVFREQ/min_freq" "$_lo" >/dev/null
-  write_val "$GPU_DEVFREQ/max_freq" "$_max" >/dev/null
-  write_val "$GPU_DEVFREQ/min_freq" "$_min" >/dev/null
+  if [ -e "$_gdir/$_kgov" ]; then
+    write_val "$_gdir/$_kgov" "$_gov" && guard_record "$_gdir/$_kgov" "$_gov"
+  fi
+  # 安全顺序：min 放最低 → 写 max → 写目标 min（老 kgsl 可能只有 max_gpuclk，缺的节点跳过）
+  if [ -e "$_gdir/$_kmin" ]; then
+    write_val "$_gdir/$_kmin" "$_lo" >/dev/null
+  fi
+  if [ -e "$_gdir/$_kmax" ]; then
+    write_val "$_gdir/$_kmax" "$_max" >/dev/null
+  fi
+  if [ -e "$_gdir/$_kmin" ]; then
+    write_val "$_gdir/$_kmin" "$_min" >/dev/null
+  fi
   if [ "${GUARD_LOCK_FREQ:-0}" = "1" ]; then
-    guard_record "$GPU_DEVFREQ/min_freq" "$_min"
-    guard_record "$GPU_DEVFREQ/max_freq" "$_max"
+    [ -e "$_gdir/$_kmin" ] && guard_record "$_gdir/$_kmin" "$_min"
+    [ -e "$_gdir/$_kmax" ] && guard_record "$_gdir/$_kmax" "$_max"
   fi
 
   # adrenoboost（高通 GPU boost 档位 0~3）
-  _f=$(first_existing "${GPU_DEVFREQ:-}/adrenoboost" "${GPU_BASE:-}/adrenoboost" "${GPU_BASE:-}/devfreq/adrenoboost") || _f=""
+  _f=$(first_existing "${GPU_DEVFREQ:+$GPU_DEVFREQ/adrenoboost}" "${GPU_BASE:+$GPU_BASE/adrenoboost}" "${GPU_BASE:+$GPU_BASE/devfreq/adrenoboost}") || _f=""
   if [ -n "$_f" ] && [ -n "${ADRENOBOOST:-}" ]; then
     write_val "$_f" "$ADRENOBOOST" && guard_record "$_f" "$ADRENOBOOST"
   fi

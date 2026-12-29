@@ -1,6 +1,6 @@
 id=perf-sched
 name=Fnn 调度模块
-version=v1.1.4
-versionCode=22
+version=v1.2.1
+versionCode=24
 author=hao553
-description=Fnn · 性能调度，已真机验证骁龙 4 Gen 1（SM4375），并预适配骁龙 4 Gen 2（SM4450）/ 4s Gen 2（SM4635）/ 4 Gen 4（SM4450-AF）/ 4 Gen 5（SM4850）与 6 Gen 5（SM6850）（未真机验证）：normal/gaming/benchmark/powersave 四模式 + 刷新率/触控开关 + 轻量内存 vm 调度 + 应用独立模式（自动扫描用户应用 + 应用名 + 点选模式）+ 游戏模式 cpuset 分组 + 线程角色分层与动态补漏（top-app 门控，兼容固定规则），纯内置调度（不依赖 fas-rs / Uperf / Scene），内置 WebUI 控制面板；测试与适配反馈：861741279@qq.com
+description=Fnn · 性能调度，已真机验证骁龙 4 Gen 1（SM4375），覆盖骁龙 4 系 410 及以上全部型号（410/412/415/425/427/429/430/435/439/450/460/480/480+ 与 4 Gen 1/4 Gen 2/4s Gen 2/4 Gen 4/4 Gen 5）与骁龙 6 系全部带 Gen 型号（6 Gen 1/3/4/5、6s 4G Gen 1/2、6s Gen 3/4），除 4 Gen 1 外均未真机验证：normal/gaming/benchmark/powersave 四模式 + 刷新率/触控开关 + 轻量内存 vm 调度 + 应用独立模式（自动扫描用户应用 + 应用名 + 点选模式）+ 游戏模式 cpuset 分组 + 线程共享大核池/角色分层/尖峰识别/Unity 引擎特征（top-app 门控，兼容固定规则）；内置线程调度为实验性、默认关闭（sched thread on/off 或调度页开关，关闭后不写 cpuset、不绑线程，可改用外部线程模块但勿与外部 CPU 频率调度同开；应用页可按应用设「不接管线程」），纯内置调度（不依赖 fas-rs / Uperf / Scene），内置 WebUI 控制面板（简体中文 / English）；测试与适配反馈：861741279@qq.com

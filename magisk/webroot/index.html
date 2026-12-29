@@ -46,7 +46,10 @@
   .apphead{position:relative; z-index:2; flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; padding:8px 18px 12px; gap:10px}
   .brand{display:flex; align-items:center; gap:8px; font-size:21px; font-weight:760; letter-spacing:-.01em}
   .ver{font-family:var(--mono); font-size:9.5px; font-weight:500; color:var(--dim); border:1px solid rgba(255,255,255,.12); border-radius:999px; padding:2px 6px; letter-spacing:.02em}
-  .device{font-size:11px; color:var(--faint); margin-top:3px; letter-spacing:.02em; max-width:230px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .device{font-size:11px; color:var(--faint); margin-top:3px; letter-spacing:.02em; max-width:170px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .head-right{display:flex; align-items:center; gap:5px; flex:none}
+  .langbtn{appearance:none; font-family:inherit; font-size:10px; font-weight:600; color:var(--dim); background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.13); border-radius:999px; padding:4px 8px; cursor:pointer; white-space:nowrap}
+  .langbtn:active{color:var(--accent); border-color:var(--accent)}
   .daemon{display:flex; align-items:center; gap:6px; font-size:11px; color:#7fe3c2; background:rgba(56,211,159,.09); border:1px solid rgba(56,211,159,.22); padding:5px 10px; border-radius:999px; white-space:nowrap; flex:none}
   .daemon i{width:6px; height:6px; border-radius:50%; background:var(--green)}
   .daemon.off{color:#9aa4b8; background:rgba(255,255,255,.04); border-color:rgba(255,255,255,.1)}
@@ -154,8 +157,9 @@
   .app-info{flex:1; min-width:0}
   .app-name{font-size:13px; font-weight:620; color:#eef2f9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .app-pkg{font-family:var(--mono); font-size:10.5px; color:#77819a; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-  .rule-mode{appearance:none; flex:none; width:78px; font-family:inherit; font-size:11px; color:#cfd6e4; background:#0b1018; border:1px solid rgba(255,255,255,.1); border-radius:9px; padding:6px 4px; outline:none; cursor:pointer}
-  .rule-mode option{background:#10151f; color:#eef1f7}
+  .rule-mode,.rule-thread{appearance:none; flex:none; width:100%; font-family:inherit; font-size:10.5px; color:#cfd6e4; background:#0b1018; border:1px solid rgba(255,255,255,.1); border-radius:9px; padding:5px 3px; outline:none; cursor:pointer}
+  .rule-mode option,.rule-thread option{background:#10151f; color:#eef1f7}
+  .rule-sels{display:flex; flex-direction:column; gap:4px; flex:none; width:82px}
   .empty{font-size:11.5px; color:#5a6479; text-align:center; padding:16px 0; line-height:1.7}
   .add-row{display:grid; grid-template-columns:1fr 76px 56px; gap:6px; margin-top:12px}
   .add-row input,.add-row select{width:100%; min-width:0; font-family:inherit; font-size:12px; color:var(--text); background:#0b1018; border:1px solid rgba(255,255,255,.1); border-radius:10px; padding:9px 9px; outline:none}
@@ -236,7 +240,10 @@
       <div class="brand">Fnn <span class="ver" id="ver">v?</span></div>
       <div class="device" id="device-name">正在读取设备…</div>
     </div>
-    <div class="daemon off" id="daemon-pill"><i></i><span>连接中</span></div>
+    <div class="head-right">
+      <button type="button" class="langbtn" id="lang-btn" aria-label="切换到英文">EN</button>
+      <div class="daemon off" id="daemon-pill"><i></i><span data-en="Connecting">连接中</span></div>
+    </div>
   </header>
 
   <main class="pages" id="pages">
@@ -245,21 +252,21 @@
       <div class="boot-spin"></div>
       <div class="boot-title" id="boot-title">正在读取模块状态…</div>
       <div class="boot-sub" id="boot-sub"></div>
-      <button type="button" class="ghost" id="boot-retry" hidden>重试</button>
+      <button type="button" class="ghost" id="boot-retry" hidden data-en="Retry">重试</button>
     </div>
 
     <!-- ============ 调度 ============ -->
     <section class="page on" id="page-perf">
       <div class="card">
         <div class="card-head">
-          <div class="card-title">性能模式</div>
+          <div class="card-title" data-en="Performance mode">性能模式</div>
           <div class="hint" id="ctl-hint">内置 · 本模块接管</div>
         </div>
         <div class="seg" id="seg">
-          <button type="button" data-mode="normal">普通</button>
-          <button type="button" data-mode="powersave">省电</button>
-          <button type="button" data-mode="gaming">游戏</button>
-          <button type="button" data-mode="benchmark">跑分</button>
+          <button type="button" data-mode="normal" data-en="Normal">普通</button>
+          <button type="button" data-mode="powersave" data-en="Powersave">省电</button>
+          <button type="button" data-mode="gaming" data-en="Gaming">游戏</button>
+          <button type="button" data-mode="benchmark" data-en="Benchmark">跑分</button>
         </div>
         <p class="mode-desc" id="mode-desc"></p>
         <div class="benchbar" id="benchbar"><div class="benchbar-fill" id="bench-fill"></div></div>
@@ -267,16 +274,25 @@
 
       <div class="card">
         <div class="card-head">
-          <div class="card-title">频率区间</div>
-          <div class="hint">按真机频点表计算</div>
+          <div class="card-title" data-en="Built-in thread scheduling">内置线程调度</div>
+          <button type="button" class="switch" id="thread-switch" aria-label="内置线程调度开关" data-en-aria="Built-in thread scheduling switch"></button>
         </div>
-        <div id="freqs"></div>
-        <div class="card-foot">min 向上取档 / max 向下取档；显式 MHz 目标优先（无精确档时取不超过目标的最高档）· 改 <code>profiles/*.conf</code> 后自动重算</div>
+        <p class="note" data-en="Experimental, off by default. When on, Fnn applies cpuset groups and thread affinity itself. If a game stutters or drops frames, turn it off: cpuset writes and thread binding are skipped and the baseline is restored. You can then use the thread part of an external module (fas-rs / Uperf / Scene etc.), but do NOT also enable an external CPU frequency scheduler at the same time; CPU, GPU, display and memory stay managed by Fnn.">实验性功能，默认关闭。开启时由 Fnn 写入 cpuset 分组并绑定线程；内置线程尚未适配所有游戏，遇到掉帧/卡顿时关闭即可：不再写 cpuset、不绑定线程并恢复基线，可改用外部线程模块（fas-rs / Uperf / Scene 等）的线程部分，但不要再同时开启外部 CPU 频率调度；CPU / GPU / 显示 / 内存仍由 Fnn 调节。</p>
+        <div class="card-foot" id="thread-engine-foot"></div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <div class="card-title">内存微调</div>
+          <div class="card-title" data-en="Frequency range">频率区间</div>
+          <div class="hint" data-en="From the device frequency table">按真机频点表计算</div>
+        </div>
+        <div id="freqs"></div>
+        <div class="card-foot" data-en="min rounds up / max rounds down; explicit MHz targets take priority (falls back to the highest step not above the target) · recalculated after editing &lt;code&gt;profiles/*.conf&lt;/code&gt;">min 向上取档 / max 向下取档；显式 MHz 目标优先（无精确档时取不超过目标的最高档）· 改 <code>profiles/*.conf</code> 后自动重算</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title" data-en="Memory tuning">内存微调</div>
           <div class="hint" id="mem-hint">—</div>
         </div>
         <div class="mem-grid" id="mem-grid"></div>
@@ -289,10 +305,10 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <div class="card-title">刷新率</div>
+            <div class="card-title" data-en="Refresh rate">刷新率</div>
             <div class="sub" id="ref-status"></div>
           </div>
-          <button type="button" class="switch" id="ref-switch" aria-label="刷新率开关"></button>
+          <button type="button" class="switch" id="ref-switch" aria-label="刷新率开关" data-en-aria="Refresh rate switch"></button>
         </div>
         <div class="chips" id="ref-chips"></div>
         <div class="card-foot" id="ref-foot"></div>
@@ -301,10 +317,10 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <div class="card-title">触控采样率</div>
+            <div class="card-title" data-en="Touch sampling rate">触控采样率</div>
             <div class="sub" id="touch-status"></div>
           </div>
-          <button type="button" class="switch" id="touch-switch" aria-label="触控采样率开关"></button>
+          <button type="button" class="switch" id="touch-switch" aria-label="触控采样率开关" data-en-aria="Touch sampling rate switch"></button>
         </div>
         <div class="chips" id="touch-chips"></div>
         <div class="card-foot" id="touch-foot"></div>
@@ -312,10 +328,10 @@
 
       <div class="card">
         <div class="card-head">
-          <div class="card-title">说明</div>
-          <div class="hint">显示层</div>
+          <div class="card-title" data-en="Notes">说明</div>
+          <div class="hint" data-en="Display">显示层</div>
         </div>
-        <p class="note">刷新率同时走 settings 与 SurfaceFlinger 两条通道，能写几条生效几条；触控按平台候选节点表写入，未命中的节点自动跳过。覆盖值存在 <code>state/</code> 目录，优先于模式配置，切模式不会丢。</p>
+        <p class="note" data-en="Refresh rate is written through both settings and SurfaceFlinger; whichever succeeds takes effect. Touch is applied via the platform candidate node list, missing nodes are skipped. Overrides are kept in &lt;code&gt;state/&lt;/code&gt; and take precedence over profiles, so switching modes does not lose them.">刷新率同时走 settings 与 SurfaceFlinger 两条通道，能写几条生效几条；触控按平台候选节点表写入，未命中的节点自动跳过。覆盖值存在 <code>state/</code> 目录，优先于模式配置，切模式不会丢。</p>
       </div>
     </section>
 
@@ -324,33 +340,33 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <div class="card-title">应用独立模式</div>
+            <div class="card-title" data-en="Per-app modes">应用独立模式</div>
             <div class="sub" id="app-state"></div>
           </div>
-          <button type="button" class="switch" id="apps-switch" aria-label="应用独立模式开关"></button>
+          <button type="button" class="switch" id="apps-switch" aria-label="应用独立模式开关" data-en-aria="Per-app mode switch"></button>
         </div>
-        <p class="note">每个应用都有模式：用户应用默认普通模式，进入时自动切到所选模式，离开恢复进入前的模式；在调度页手动选择全局模式后，应用自动接管会暂停，改任意应用规则或重开应用独立模式开关即恢复。</p>
+        <p class="note" data-en="Every app has a mode: user apps default to Normal; entering an app switches to its chosen mode and leaving restores the previous mode. Choosing a global mode manually on the Perf page pauses per-app auto-apply; changing any app rule or toggling this switch resumes it. Each app can also be set to &quot;Threads untouched&quot;: while it is in the foreground, built-in thread binding is released and its threads fall back to the system default scheduler (mode switching and CPU/GPU tuning are unaffected). Recommended for Unity games with abnormal frame pacing such as Naruto Mobile.">每个应用都有模式：用户应用默认普通模式，进入时自动切到所选模式，离开恢复进入前的模式；在调度页手动选择全局模式后，应用自动接管会暂停，改任意应用规则或重开应用独立模式开关即恢复。每个应用还可单独设为「不接管线程」：该应用在前台时释放内置线程绑定，线程交还系统默认调度（模式切换与 CPU/GPU 调频不受影响），建议对火影忍者手游等 Unity 异常掉帧游戏使用。</p>
         <div id="fg-bar"></div>
       </div>
 
       <div class="card">
         <div class="app-toolbar">
-          <div class="card-title">用户应用 <span class="hint" id="app-count"></span></div>
-          <button type="button" class="ghost sm" id="app-scan">重新扫描</button>
+          <div class="card-title"><span data-en="User apps">用户应用</span> <span class="hint" id="app-count"></span></div>
+          <button type="button" class="ghost sm" id="app-scan" data-en="Rescan">重新扫描</button>
         </div>
-        <div class="app-search"><input id="app-filter" placeholder="搜索应用 / 包名" spellcheck="false" autocomplete="off"></div>
+        <div class="app-search"><input id="app-filter" placeholder="搜索应用 / 包名" data-en-ph="Search apps / package name" spellcheck="false" autocomplete="off"></div>
         <div class="app-list" id="app-rows"></div>
         <div class="add-row">
-          <input id="app-pkg" placeholder="手动输入包名（如系统应用）" spellcheck="false" autocomplete="off">
+          <input id="app-pkg" placeholder="手动输入包名（如系统应用）" data-en-ph="Enter package name (e.g. system apps)" spellcheck="false" autocomplete="off">
           <select id="app-mode" aria-label="规则模式">
-            <option value="normal">普通</option>
-            <option value="powersave">省电</option>
-            <option value="gaming">游戏</option>
-            <option value="benchmark">跑分</option>
+            <option value="normal" data-en="Normal">普通</option>
+            <option value="powersave" data-en="Powersave">省电</option>
+            <option value="gaming" data-en="Gaming">游戏</option>
+            <option value="benchmark" data-en="Benchmark">跑分</option>
           </select>
-          <button type="button" id="app-add">添加</button>
+          <button type="button" id="app-add" data-en="Add">添加</button>
         </div>
-        <div class="clear-row"><button type="button" class="linkbtn" id="app-clear">全部重置为普通</button></div>
+        <div class="clear-row"><button type="button" class="linkbtn" id="app-clear" data-en="Reset all to Normal">全部重置为普通</button></div>
         <div class="card-foot" id="app-foot"></div>
       </div>
     </section>
@@ -359,7 +375,7 @@
     <section class="page" id="page-status">
       <div class="card">
         <div class="card-head">
-          <div class="card-title">状态摘要</div>
+          <div class="card-title" data-en="Status summary">状态摘要</div>
           <div class="hint">sched json</div>
         </div>
         <div id="status-rows"></div>
@@ -368,37 +384,48 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <div class="card-title">版本更新</div>
+            <div class="card-title" data-en="Update">版本更新</div>
             <div class="sub" id="upd-cur">当前版本 —</div>
           </div>
-          <button type="button" class="ghost sm" id="upd-check">检查更新</button>
+          <button type="button" class="ghost sm" id="upd-check" data-en="Check for updates">检查更新</button>
         </div>
         <div id="upd-body"></div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <div class="card-title">运行日志</div>
-          <div class="hint">log/sched.log 末尾</div>
+          <div class="card-title" data-en="Runtime log">运行日志</div>
+          <div class="hint" data-en="tail of log/sched.log">log/sched.log 末尾</div>
         </div>
         <div class="logs" id="logs"></div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <div class="card-title">恢复基线</div>
-          <div class="hint">首次运行自动抓取</div>
+          <div class="card-title" data-en="Restore baseline">恢复基线</div>
+          <div class="hint" data-en="captured on first run">首次运行自动抓取</div>
         </div>
-        <p class="note">还原 CPU / GPU 频率、刷新率设置与 SF 强制、触控节点、内存 vm 参数与应用接管状态。</p>
-        <button type="button" class="danger-btn" id="restore-btn">恢复基线（sched restore）</button>
+        <p class="note" data-en="Restore CPU / GPU frequencies, refresh-rate settings and SF override, touch nodes, memory vm parameters and per-app auto-apply state.">还原 CPU / GPU 频率、刷新率设置与 SF 强制、触控节点、内存 vm 参数与应用接管状态。</p>
+        <button type="button" class="danger-btn" id="restore-btn" data-en="Restore baseline (sched restore)">恢复基线（sched restore）</button>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <div class="card-title">测试与反馈</div>
-          <div class="hint">Fnn v1.1.2</div>
+          <div class="card-title" data-en="Language">语言</div>
+          <div class="hint" data-en="Applies immediately">立即生效</div>
         </div>
-        <p class="note">测试、新机型适配或问题反馈请联系：<strong>861741279@qq.com</strong></p>
+        <div class="chips" id="lang-chips">
+          <button type="button" class="chip" data-lang="zh">简体中文</button>
+          <button type="button" class="chip" data-lang="en">English</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title" data-en="Testing &amp; feedback">测试与反馈</div>
+          <div class="hint" id="fb-ver">Fnn v1.2.1</div>
+        </div>
+        <p class="note" data-en="Testing, new-device adaptation or bug reports: &lt;strong&gt;861741279@qq.com&lt;/strong&gt;">测试、新机型适配或问题反馈请联系：<strong>861741279@qq.com</strong></p>
       </div>
     </section>
   </main>
@@ -406,19 +433,19 @@
   <nav class="tabbar">
     <button type="button" class="tab on" data-tab="perf">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 17a7.5 7.5 0 1 1 15 0"/><path d="M12 13.5 15.2 9.2"/><circle cx="12" cy="13.5" r="1.2" fill="currentColor" stroke="none"/></svg>
-      <span>调度</span>
+      <span data-en="Perf">调度</span>
     </button>
     <button type="button" class="tab" data-tab="display">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.6"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg>
-      <span>显示</span>
+      <span data-en="Display">显示</span>
     </button>
     <button type="button" class="tab" data-tab="apps">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></svg>
-      <span>应用</span>
+      <span data-en="Apps">应用</span>
     </button>
     <button type="button" class="tab" data-tab="status">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11"/><circle cx="4.4" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="4.4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.4" cy="17.5" r="1" fill="currentColor" stroke="none"/></svg>
-      <span>状态</span>
+      <span data-en="Status">状态</span>
     </button>
   </nav>
 
@@ -430,14 +457,33 @@
   'use strict';
 
   var MODE_META = {
-    normal:    { label:'普通', color:'#5aa9ff', soft:'rgba(90,169,255,.15)' },
-    powersave: { label:'省电', color:'#3ddc97', soft:'rgba(61,220,151,.15)' },
-    gaming:    { label:'游戏', color:'#ff8a3d', soft:'rgba(255,138,61,.15)' },
-    benchmark: { label:'跑分', color:'#ff5c6c', soft:'rgba(255,92,108,.15)' }
+    normal:    { color:'#5aa9ff', soft:'rgba(90,169,255,.15)' },
+    powersave: { color:'#3ddc97', soft:'rgba(61,220,151,.15)' },
+    gaming:    { color:'#ff8a3d', soft:'rgba(255,138,61,.15)' },
+    benchmark: { color:'#ff5c6c', soft:'rgba(255,92,108,.15)' }
+  };
+  var MODE_LABEL = {
+    normal:    ['普通', 'Normal'],
+    powersave: ['省电', 'Powersave'],
+    gaming:    ['游戏', 'Gaming'],
+    benchmark: ['跑分', 'Benchmark']
   };
   var MODE_ORDER = ['normal', 'powersave', 'gaming', 'benchmark'];
   var MEM_KEYS = ['swappiness', 'dirty_ratio', 'dirty_bg_ratio', 'writeback_cs', 'expire_cs', 'vfs_cache_pressure'];
   var FIND_CMD = 'for d in /data/adb/modules/perf-sched /data/adb/modules_update/perf-sched; do [ -f "$d/sched" ] && { printf %s "$d/sched"; break; }; done';
+  var LANG_KEY = 'fnn_lang';
+  var LANG = 'zh';
+
+  try {
+    var savedLang = localStorage.getItem(LANG_KEY);
+    if (savedLang === 'en' || savedLang === 'zh') LANG = savedLang;
+    else {
+      var navLang = String(navigator.language || navigator.userLanguage || '').toLowerCase();
+      if (navLang && navLang.indexOf('zh') !== 0) LANG = 'en';
+    }
+  } catch(e){}
+
+  function L(zh, en){ return LANG === 'en' ? en : zh; }
 
   var PHONE = document.getElementById('phone');
   var BRIDGE = !!(window.ksu && typeof window.ksu.exec === 'function');
@@ -446,7 +492,6 @@
   var BUSY = false;
   var POLLING = false;
   var REQ = 0;
-  var OPS = [];
   var ACTIVE_TAB = 'perf';
   var APP_FILTER = '';
   var SCAN_TTL = 300;
@@ -480,10 +525,6 @@
   }
   function setText(id, s){ textOf($(id), String(s == null ? '' : s)); }
   function setHTML(id, s){ htmlOf($(id), s); }
-  function hexA(hex, a){
-    var n = parseInt(hex.slice(1), 16);
-    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
-  }
   function shq(s){ return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
   function firstLine(s){
     s = String(s == null ? '' : s).trim();
@@ -492,7 +533,15 @@
     for (var i = lines.length - 1; i >= 0; i--){ if (lines[i].trim()) return lines[i].trim().slice(0, 120); }
     return s.slice(0, 120);
   }
-  function modeLabel(m){ return (MODE_META[m] && MODE_META[m].label) || m || '—'; }
+  function modeLabel(m){
+    var p = MODE_LABEL[m];
+    return p ? L(p[0], p[1]) : (m || '—');
+  }
+  function modePhrase(m){
+    var p = MODE_LABEL[m];
+    if (!p) return m || '—';
+    return L(p[0] + '模式', p[1]);
+  }
   function validPkg(p){ return /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(p); }
   function safePkg(p){ return /^[A-Za-z0-9_.]+$/.test(p); }
   function ctxMode(){
@@ -508,46 +557,56 @@
   function mhzCpu(khz){ var n = Number(khz) || 0; return n > 0 ? Math.round(n / 1000) + ' MHz' : '—'; }
   function mhzGpu(hz){ var n = Number(hz) || 0; return n > 0 ? Math.round(n / 1e6) + ' MHz' : '—'; }
   function cpusetSpec(v){
-    if (!v) return '默认';
+    if (!v) return L('默认', 'default');
     return String(v).split(',').map(function(x){
       x = x.replace(/\s+/g, '');
-      if (x === 'big') return '大核';
-      if (x === 'little') return '小核';
-      if (x === 'all') return '全核';
-      if (x.indexOf('little:') === 0) return '小核 ' + x.slice(7);
-      if (x.indexOf('big:') === 0) return '大核 ' + x.slice(4);
+      if (x === 'big') return L('大核', 'big cores');
+      if (x === 'little') return L('小核', 'little cores');
+      if (x === 'all') return L('全核', 'all cores');
+      if (x.indexOf('little:') === 0) return L('小核 ', 'little ') + x.slice(7);
+      if (x.indexOf('big:') === 0) return L('大核 ', 'big ') + x.slice(4);
       return x;
     }).join('+');
   }
   function cpusetBrief(cs){
     if (!cs) return '—';
     var parts = [];
-    var map = [['top-app','前台重负载'],['foreground','前台'],['background','后台']];
+    var map = [['top-app', ['前台重负载', 'top-app']], ['foreground', ['前台', 'foreground']], ['background', ['后台', 'background']]];
     for (var i = 0; i < map.length; i++){
-      if (cs[map[i][0]]) parts.push(map[i][1] + ' ' + cs[map[i][0]]);
+      if (cs[map[i][0]]) parts.push(L(map[i][1][0], map[i][1][1]) + ' ' + cs[map[i][0]]);
     }
-    return parts.length ? parts.join(' · ') : '系统默认';
+    return parts.length ? parts.join(' · ') : L('系统默认', 'system default');
   }
   function threadBrief(t){
-    if (!t || !t.enabled) return '未启用';
+    if (!t || !t.enabled) return L('未启用', 'Disabled');
     if (t.mode === 'auto'){
-      var s = '自动选核' + (t.target ? ' · 前台 ' + t.target : '');
-      if (Number(t.rules) > 0) s += ' · 固定规则 ' + t.rules + ' 条';
-      if (Number(t.applied) > 0) s += ' · 已绑定 ' + t.applied + ' 个线程';
+      var s = L('自动选核', 'Auto-select') + (t.target ? L(' · 前台 ', ' · foreground ') + t.target : '');
+      if (Number(t.rules) > 0) s += L(' · 固定规则 ', ' · fixed rules ') + t.rules + L(' 条', '');
+      if (Number(t.applied) > 0) s += L(' · 已绑定 ', ' · ') + t.applied + L(' 个线程', ' threads bound');
       return s;
     }
-    return '固定规则 · ' + (Number(t.rules) || 0) + ' 条' +
-      (Number(t.applied) > 0 ? ' · 已绑定 ' + t.applied + ' 个线程' : '');
+    return L('固定规则 · ', 'Fixed rules · ') + (Number(t.rules) || 0) +
+      L(' 条', '') + (Number(t.applied) > 0 ? L(' · 已绑定 ', ' · ') + t.applied + L(' 个线程', ' threads bound') : '');
   }
   function fmtCpuRange(o){
     if (!o || !(Number(o.min) > 0) || !(Number(o.max) > 0)) return '—';
-    if (Number(o.min) === Number(o.max)) return Math.round(Number(o.min) / 1000) + ' MHz 锁定';
+    if (Number(o.min) === Number(o.max)) return Math.round(Number(o.min) / 1000) + L(' MHz 锁定', ' MHz locked');
     return Math.round(Number(o.min) / 1000) + '–' + Math.round(Number(o.max) / 1000) + ' MHz';
   }
   function fmtGpuRange(o){
     if (!o || !(Number(o.min) > 0) || !(Number(o.max) > 0)) return '—';
-    if (Number(o.min) === Number(o.max)) return Math.round(Number(o.min) / 1e6) + ' MHz 锁定';
+    if (Number(o.min) === Number(o.max)) return Math.round(Number(o.min) / 1e6) + L(' MHz 锁定', ' MHz locked');
     return Math.round(Number(o.min) / 1e6) + '–' + Math.round(Number(o.max) / 1e6) + ' MHz';
+  }
+  function platName(){
+    var n = (DATA && DATA.platform && DATA.platform.name) || '';
+    if (LANG === 'en') n = n.replace(/，未真机验证/g, ', not hardware-verified');
+    return n;
+  }
+  function platNameOf(p){
+    var n = (p && p.name) || '';
+    if (LANG === 'en') n = n.replace(/，未真机验证/g, ', not hardware-verified');
+    return n;
   }
 
   var toastTimer = null;
@@ -559,10 +618,55 @@
     toastTimer = setTimeout(function(){ el.classList.remove('show'); }, 2200);
   }
 
+  /* ---------------- 语言切换 ---------------- */
+  function applyLang(){
+    document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
+    document.title = L('Fnn 控制面板', 'Fnn Control Panel');
+    var els = document.querySelectorAll('[data-en]'), i, el;
+    for (i = 0; i < els.length; i++){
+      el = els[i];
+      if (el._zh == null) el._zh = el.innerHTML;
+      el.innerHTML = LANG === 'en' ? el.getAttribute('data-en') : el._zh;
+    }
+    var phs = document.querySelectorAll('[data-en-ph]');
+    for (i = 0; i < phs.length; i++){
+      el = phs[i];
+      if (el._zhph == null) el._zhph = el.getAttribute('placeholder') || '';
+      el.setAttribute('placeholder', LANG === 'en' ? el.getAttribute('data-en-ph') : el._zhph);
+    }
+    var ars = document.querySelectorAll('[data-en-aria]');
+    for (i = 0; i < ars.length; i++){
+      el = ars[i];
+      if (el._zharia == null) el._zharia = el.getAttribute('aria-label') || '';
+      el.setAttribute('aria-label', LANG === 'en' ? el.getAttribute('data-en-aria') : el._zharia);
+    }
+    var lb = $('lang-btn');
+    if (lb){
+      textOf(lb, L('EN', '中文'));
+      lb.setAttribute('aria-label', L('Switch to English', '切换到简体中文'));
+    }
+    var chips = document.querySelectorAll('#lang-chips [data-lang]');
+    for (i = 0; i < chips.length; i++){
+      chips[i].classList.toggle('on', chips[i].getAttribute('data-lang') === LANG);
+    }
+    if (DATA){
+      render();
+      renderUpdate();
+    }
+  }
+  function setLang(lang){
+    if (lang !== 'en' && lang !== 'zh') return;
+    if (lang === LANG) return;
+    LANG = lang;
+    try { localStorage.setItem(LANG_KEY, lang); } catch(e){}
+    applyLang();
+    toast(L('已切换为简体中文', 'Switched to English'));
+  }
+
   /* ---------------- 与模块通信 ---------------- */
   function ksuExec(cmd){
     return new Promise(function(resolve){
-      if (!BRIDGE){ resolve({ errno:-127, stdout:'', stderr:'未检测到 window.ksu' }); return; }
+      if (!BRIDGE){ resolve({ errno:-127, stdout:'', stderr:L('未检测到 window.ksu', 'window.ksu not found') }); return; }
       var name = '__ps_cb_' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
       var settled = false;
       function finish(res){
@@ -572,7 +676,7 @@
         try { delete window[name]; } catch(e){ window[name] = undefined; }
         resolve(res);
       }
-      var tm = setTimeout(function(){ finish({ errno:-124, stdout:'', stderr:'命令执行超时（25 秒）' }); }, 25000);
+      var tm = setTimeout(function(){ finish({ errno:-124, stdout:'', stderr:L('命令执行超时（25 秒）', 'Command timed out (25s)') }); }, 25000);
       window[name] = function(errno, stdout, stderr){
         var n = Number(errno);
         finish({ errno: isNaN(n) ? -1 : n, stdout: stdout == null ? '' : String(stdout), stderr: stderr == null ? '' : String(stderr) });
@@ -594,20 +698,21 @@
     var my = ++REQ;
     var res = await ksuExec(schedCmd('json'));
     if (res.errno !== 0){
-      throw new Error(firstLine(res.stderr || res.stdout) || ('sched json 退出码 ' + res.errno));
+      throw new Error(firstLine(res.stderr || res.stdout) || (L('sched json 退出码 ', 'sched json exit code ') + res.errno));
     }
     var txt = String(res.stdout || '').trim();
     var a = txt.indexOf('{');
     var b = txt.lastIndexOf('}');
-    if (a < 0 || b < a) throw new Error('模块返回的不是 JSON：' + txt.slice(0, 80));
+    if (a < 0 || b < a) throw new Error(L('模块返回的不是 JSON：', 'Module did not return JSON: ') + txt.slice(0, 80));
     if (a > 0 || b < txt.length - 1) txt = txt.slice(a, b + 1);
     var j = JSON.parse(txt);
-    if (!j || !j.state || !j.profiles) throw new Error('JSON 字段不完整');
+    if (!j || !j.state || !j.profiles) throw new Error(L('JSON 字段不完整', 'Incomplete JSON fields'));
     if (my !== REQ) return false;   // 有更新的读取在途，丢弃旧结果
     DATA = j;
     resetBench();
     PHONE.classList.remove('app-loading');
     render();
+    renderUpdate();
     return true;
   }
 
@@ -617,26 +722,18 @@
     var res;
     try {
       res = await ksuExec(schedCmd(args));
-      OPS.push({
-        t: hhmm(new Date()),
-        text: 'sched ' + args,
-        ok: res.errno === 0,
-        detail: res.errno === 0 ? '' : (String(res.stderr || '').trim() || String(res.stdout || '').trim() || ('errno ' + res.errno))
-      });
-      if (OPS.length > 30) OPS.shift();
       if (res.errno !== 0){
-        toast('执行失败：' + (firstLine(res.stderr) || firstLine(res.stdout) || ('errno ' + res.errno)));
+        toast(L('执行失败：', 'Failed: ') + (firstLine(res.stderr) || firstLine(res.stdout) || ('errno ' + res.errno)));
         return false;
       }
       await reload();
       if (afterMsg) toast(typeof afterMsg === 'function' ? afterMsg() : afterMsg);
       return true;
     } catch(e){
-      toast('操作失败：' + ((e && e.message) || e));
+      toast(L('操作失败：', 'Action failed: ') + ((e && e.message) || e));
       return false;
     } finally {
       setBusy(false);
-      if (ACTIVE_TAB === 'status') renderOps();
     }
   }
 
@@ -653,9 +750,9 @@
     setBusy(true);
     try {
       await reload();
-      toast('状态已刷新');
+      toast(L('状态已刷新', 'Status refreshed'));
     } catch(e){
-      toast('读取失败：' + ((e && e.message) || e));
+      toast(L('读取失败：', 'Read failed: ') + ((e && e.message) || e));
     } finally {
       setBusy(false);
     }
@@ -664,7 +761,7 @@
   function confirmClick(btn, normalText, confirmText, action){
     if (btn.dataset.armed === '1'){
       btn.dataset.armed = '0';
-      btn.textContent = normalText;
+      btn.textContent = normalText();
       clearTimeout(btn._t);
       action();
       return;
@@ -674,7 +771,7 @@
     clearTimeout(btn._t);
     btn._t = setTimeout(function(){
       btn.dataset.armed = '0';
-      btn.textContent = normalText;
+      btn.textContent = normalText();
     }, 3200);
   }
 
@@ -697,7 +794,7 @@
   function updateBench(rem){
     var el = $('bench-count');
     var fill = $('bench-fill');
-    if (el && rem !== null) textOf(el, fmtTime(rem) + ' 后自动回退普通模式');
+    if (el && rem !== null) textOf(el, L(fmtTime(rem) + ' 后自动回退普通模式', fmtTime(rem) + ' until revert to Normal'));
     var w = benchBase ? Math.max(0, Math.min(100, rem / benchBase.total * 100)) : 0;
     if (fill && fill._w !== w){ fill._w = w; fill.style.width = w + '%'; }
   }
@@ -712,12 +809,13 @@
     }
     setText('ver', 'v' + (DATA.version || '?'));
     var devModel = (DATA.device && DATA.device.model) ? DATA.device.model : '';
-    textOf($('device-name'), devModel || DATA.platform.name || DATA.platform.id || '未知平台');
+    textOf($('device-name'), devModel || platName() || DATA.platform.id || L('未知平台', 'Unknown platform'));
     var pill = $('daemon-pill');
     var on = !!DATA.state.daemon_running;
     var cls = 'daemon' + (on ? '' : ' off');
     if (pill._cls !== cls){ pill._cls = cls; pill.className = cls; }
-    htmlOf(pill, on ? '<i></i><span>守护中</span>' : '<i></i><span>守护未运行</span>');
+    htmlOf(pill, on ? '<i></i><span>' + esc(L('守护中', 'Daemon running')) + '</span>'
+                    : '<i></i><span>' + esc(L('守护未运行', 'Daemon stopped')) + '</span>');
   }
 
   /* ---------------- 渲染：调度页 ---------------- */
@@ -734,10 +832,10 @@
       l = Math.max(0, Math.min(p1, 100 - w));
     }
     var tagHtml = (tags || []).filter(Boolean).map(function(t){ return '<span class="tag">' + esc(t) + '</span>'; }).join('');
-    var rangeText = '档位 —';
+    var rangeText = L('档位 —', 'Range —');
     if (ok){
-      if (hi >= 1e7) rangeText = '档位 ' + Math.round(lo / 1e6) + '–' + Math.round(hi / 1e6) + ' MHz';
-      else rangeText = '档位 ' + Math.round(lo / 1000) + '–' + Math.round(hi / 1000) + ' MHz';
+      if (hi >= 1e7) rangeText = L('档位 ', 'Range ') + Math.round(lo / 1e6) + '–' + Math.round(hi / 1e6) + ' MHz';
+      else rangeText = L('档位 ', 'Range ') + Math.round(lo / 1000) + '–' + Math.round(hi / 1000) + ' MHz';
     }
     return '<div class="freq">' +
       '<div class="freq-head">' +
@@ -757,7 +855,8 @@
     var cpu = DATA.cpu || {};
 
     setText('ctl-hint', (st.app_skip === '*' && DATA.switches && DATA.switches.app)
-      ? '内置 · 全局模式已锁定（应用接管暂停）' : '内置 · 本模块接管');
+      ? L('内置 · 全局模式已锁定（应用接管暂停）', 'Built-in · global mode locked (per-app auto mode paused)')
+      : L('内置 · 本模块接管', 'Built-in · managed by this module'));
 
     var segBtns = document.querySelectorAll('#seg button');
     for (var i = 0; i < segBtns.length; i++){
@@ -767,35 +866,49 @@
     var desc = $('mode-desc');
     var isBench = false;
     if (!applied){
-      htmlOf(desc, esc('尚未初始化：还没有应用过任何模式。点选上方模式即可开始（首次应用会自动保存基线快照）。'));
+      htmlOf(desc, esc(L('尚未初始化：还没有应用过任何模式。点选上方模式即可开始（首次应用会自动保存基线快照）。',
+        'Not initialized: no mode has been applied yet. Tap a mode above to start (a baseline snapshot is saved on first use).')));
     } else if (mode === 'benchmark'){
       isBench = true;
-      htmlOf(desc, '全核 performance 锁最高频，GPU 锁 ' + esc(mhzGpu(p.gpu && p.gpu.max)) + '；<span class="bench-count" id="bench-count"></span>');
+      htmlOf(desc, esc(L('全核 performance 锁最高频，GPU 锁 ', 'All cores locked to performance (max frequency), GPU locked at ')) +
+        esc(mhzGpu(p.gpu && p.gpu.max)) + '；<span class="bench-count" id="bench-count"></span>');
     } else if (mode === 'powersave'){
-      htmlOf(desc, esc('schedutil 更积极回落低频，小核 ' + mhzCpu(p.little && p.little.min) + '–' + mhzCpu(p.little && p.little.max) +
+      htmlOf(desc, esc(L('schedutil 更积极回落低频，小核 ' + mhzCpu(p.little && p.little.min) + '–' + mhzCpu(p.little && p.little.max) +
         '，大核 ' + mhzCpu(p.big && p.big.min) + '–' + mhzCpu(p.big && p.big.max) + '；GPU ' + fmtGpuRange(p.gpu) +
-        '；刷新率 60Hz，触控保持默认。'));
+        '；刷新率 60Hz，触控保持默认。',
+        'schedutil drops to low frequency more aggressively; little ' + mhzCpu(p.little && p.little.min) + '–' + mhzCpu(p.little && p.little.max) +
+        ', big ' + mhzCpu(p.big && p.big.min) + '–' + mhzCpu(p.big && p.big.max) + '; GPU ' + fmtGpuRange(p.gpu) +
+        '; refresh rate 60Hz, touch left at default.')));
     } else if (mode === 'gaming'){
       var extra = '';
-      if (p.gpu && p.gpu.adrenoboost !== '' && p.gpu.adrenoboost != null) extra = ' + boost ' + p.gpu.adrenoboost;
+      if (p.gpu && p.gpu.adrenoboost !== '' && p.gpu.adrenoboost != null) extra = L(' + boost ', ' + boost ') + p.gpu.adrenoboost;
       var cset = '';
       if (p.cpuset && p.cpuset.enabled){
-        cset = '；线程亲和性：前台重负载 ' + cpusetSpec(p.cpuset.top_app) +
-          '、前台 ' + cpusetSpec(p.cpuset.foreground) + '、后台 ' + cpusetSpec(p.cpuset.background);
+        cset = L('；线程亲和性：前台重负载 ' + cpusetSpec(p.cpuset.top_app) +
+          '、前台 ' + cpusetSpec(p.cpuset.foreground) + '、后台 ' + cpusetSpec(p.cpuset.background),
+          '; thread affinity: top-app ' + cpusetSpec(p.cpuset.top_app) +
+          ', foreground ' + cpusetSpec(p.cpuset.foreground) + ', background ' + cpusetSpec(p.cpuset.background));
       }
-      if (DATA.thread && DATA.thread.enabled){
+      if (DATA.switches && DATA.switches.thread === false){
+        cset += L('；内置线程调度已关闭（cpuset 与线程交给你自己的模块）', '; built-in thread scheduling off (cpuset and threads left to your own module)');
+      } else if (DATA.thread && DATA.thread.enabled){
         if (DATA.thread.mode === 'auto'){
-          cset += '；线程自动选核已启用' + (Number(DATA.thread.rules) > 0 ? '（含固定规则 ' + DATA.thread.rules + ' 条）' : '');
+          cset += L('；线程自动选核已启用' + (Number(DATA.thread.rules) > 0 ? '（含固定规则 ' + DATA.thread.rules + ' 条）' : ''),
+                    '; thread auto-select enabled' + (Number(DATA.thread.rules) > 0 ? ' (with ' + DATA.thread.rules + ' fixed rules)' : ''));
         } else {
-          cset += '；线程规则已启用（' + (Number(DATA.thread.rules) || 0) + ' 条）';
+          cset += L('；线程规则已启用（' + (Number(DATA.thread.rules) || 0) + ' 条）',
+                    '; thread rules enabled (' + (Number(DATA.thread.rules) || 0) + ')');
         }
       }
-      htmlOf(desc, esc('schedutil 积极升频' +
-        (p.little && p.little.hispeed > 0 ? '（小核 hispeed ' + mhzCpu(p.little.hispeed) + '）' : '') +
-        '，GPU 保底 ' + mhzGpu(p.gpu && p.gpu.min) + extra + '；刷新率与触控按模式配置' + cset + '。'));
+      htmlOf(desc, esc(L('schedutil 积极升频' + (p.little && p.little.hispeed > 0 ? '（小核 hispeed ' + mhzCpu(p.little.hispeed) + '）' : '') +
+        '，GPU 保底 ' + mhzGpu(p.gpu && p.gpu.min) + extra + '；刷新率与触控按模式配置' + cset + '。',
+        'schedutil ramps up aggressively' + (p.little && p.little.hispeed > 0 ? ' (little hispeed ' + mhzCpu(p.little.hispeed) + ')' : '') +
+        ', GPU minimum ' + mhzGpu(p.gpu && p.gpu.min) + extra + '; refresh rate and touch follow the profile' + cset + '.')));
     } else {
-      htmlOf(desc, esc('schedutil 按负载升频，小核上限 ' + mhzCpu(p.little && p.little.max) +
-        '，大核上限 ' + mhzCpu(p.big && p.big.max) + '；GPU ' + fmtGpuRange(p.gpu) + '；内存保持系统默认。'));
+      htmlOf(desc, esc(L('schedutil 按负载升频，小核上限 ' + mhzCpu(p.little && p.little.max) +
+        '，大核上限 ' + mhzCpu(p.big && p.big.max) + '；GPU ' + fmtGpuRange(p.gpu) + '；内存保持系统默认。',
+        'schedutil scales with load; little max ' + mhzCpu(p.little && p.little.max) +
+        ', big max ' + mhzCpu(p.big && p.big.max) + '; GPU ' + fmtGpuRange(p.gpu) + '; memory left at system default.')));
     }
 
     var pBench = DATA.profiles.benchmark || {};
@@ -806,15 +919,22 @@
     if (isBench){
       var bc = $('bench-count');
       if (timeout <= 0){
-        if (bc) textOf(bc, '未设置自动回退（BENCHMARK_TIMEOUT=0）');
+        if (bc) textOf(bc, L('未设置自动回退（BENCHMARK_TIMEOUT=0）', 'Auto-revert disabled (BENCHMARK_TIMEOUT=0)'));
       } else if (st.bench_remaining < 0){
-        if (bc) textOf(bc, '无超时限制');
+        if (bc) textOf(bc, L('无超时限制', 'No timeout limit'));
       } else {
         var rem = benchRemain();
         if (rem === null) rem = Math.max(0, st.bench_remaining);
         updateBench(rem);
       }
     }
+
+    var thOn = !!(DATA.switches && DATA.switches.thread);
+    var thBtn = $('thread-switch');
+    if (thBtn) thBtn.classList.toggle('on', thOn);
+    setText('thread-engine-foot', thOn
+      ? L('当前：内置线程调度开启（实验性 · cpuset 分组 + 线程亲和性由 Fnn 接管；异常游戏可在应用页设为「不接管线程」）', 'Now: on (experimental · cpuset groups and thread affinity managed by Fnn; set abnormal games to "Threads: off" on the Apps page)')
+      : L('当前：已关闭（默认 · 不写 cpuset、不绑定线程，支持接入 fas-rs / Uperf / Scene 等外部线程模块，勿与外部 CPU 频率调度同时开启）', 'Now: off (default · no cpuset writes, no thread binding; compatible with external thread modules such as fas-rs / Uperf / Scene, do not run an external CPU frequency scheduler at the same time)'));
 
     var little = p.little || {}, big = p.big || {}, gpu = p.gpu || {};
     var lTags = [little.governor || '—'];
@@ -825,11 +945,11 @@
     if (Number(big.hispeed) > 0) bTags.push('hispeed ' + mhzCpu(big.hispeed));
     var gTags = [gpu.governor || '—'];
     if (gpu.adrenoboost !== '' && gpu.adrenoboost != null) gTags.push('boost ' + gpu.adrenoboost);
-    if (gpu.force_on) gTags.push('强制常开');
+    if (gpu.force_on) gTags.push(L('强制常开', 'force on'));
 
     setHTML('freqs',
-      freqRow('小核集群', 'CPU LITTLE', little, (cpu.little || {}).range, fmtCpuRange(little), lTags) +
-      freqRow('大核集群', 'CPU BIG', big, (cpu.big || {}).range, fmtCpuRange(big), bTags) +
+      freqRow(L('小核集群', 'Little cluster'), 'CPU LITTLE', little, (cpu.little || {}).range, fmtCpuRange(little), lTags) +
+      freqRow(L('大核集群', 'Big cluster'), 'CPU BIG', big, (cpu.big || {}).range, fmtCpuRange(big), bTags) +
       freqRow('GPU', 'KGSL / devfreq', gpu, (cpu.gpu || {}).range, fmtGpuRange(gpu), gTags));
 
     var vm = p.vm || [];
@@ -837,19 +957,13 @@
       var v = vm[idx];
       var isEmpty = (v === '' || v == null);
       return '<div class="mem-item"><span class="mem-k">' + k + '</span>' +
-        (isEmpty ? '<span class="mem-v dim">系统默认</span>' : '<span class="mem-v">' + esc(String(v)) + '</span>') +
+        (isEmpty ? '<span class="mem-v dim">' + esc(L('系统默认', 'System default')) + '</span>' : '<span class="mem-v">' + esc(String(v)) + '</span>') +
       '</div>';
     }).join(''));
-    setText('mem-hint', (DATA.mem.total_gib || '?') + ' GiB · ' + (DATA.mem.capacity_gb || '?') + 'GB 档 · ' + (DATA.mem.vendor || '颗粒未检测到'));
-    setText('mem-foot', '当前生效：' + (DATA.mem.applied || '无记录') + ' · 不改 zram 容量、不清缓存、不杀后台');
-
-    var sw = DATA.switches;
-    var sum;
-    var appN = Math.max(DATA.apps.length, (DATA.installed || []).length);
-    if (!sw.app) sum = '已关闭 · ' + appN + ' 个应用';
-    else if (st.app_active) sum = '已接管 ' + (appLabel(st.app_active) || st.app_active) + ' → ' + modeLabel(st.mode_applied) + '模式';
-    else sum = '已开启 · ' + appN + ' 个应用 · 每个应用都有模式';
-    setText('app-sum', sum);
+    setText('mem-hint', (DATA.mem.total_gib || '?') + ' GiB · ' + (DATA.mem.capacity_gb || '?') + L('GB 档 · ', 'GB tier · ') +
+      (DATA.mem.vendor || L('颗粒未检测到', 'NAND vendor not detected')));
+    setText('mem-foot', L('当前生效：' + (DATA.mem.applied || '无记录') + ' · 不改 zram 容量、不清缓存、不杀后台',
+      'Active: ' + (DATA.mem.applied || 'none') + ' · does not resize zram, drop caches or kill background apps'));
   }
 
   /* ---------------- 渲染：显示页 ---------------- */
@@ -868,8 +982,10 @@
     // 刷新率
     $('ref-switch').classList.toggle('on', !!sw.refresh);
     var refStatus;
-    if (!sw.refresh) refStatus = r.override === 'off' ? '已关闭 · 已恢复系统默认' : '已在配置中关闭（REFRESH_ENABLED=0）';
-    else refStatus = r.applied ? '当前生效：' + r.applied : '已开启，等待应用';
+    if (!sw.refresh) refStatus = r.override === 'off'
+      ? L('已关闭 · 已恢复系统默认', 'Off · restored to system default')
+      : L('已在配置中关闭（REFRESH_ENABLED=0）', 'Disabled in config (REFRESH_ENABLED=0)');
+    else refStatus = r.applied ? L('当前生效：' + r.applied, 'Active: ' + r.applied) : L('已开启，等待应用', 'Enabled, waiting to apply');
     setText('ref-status', refStatus);
 
     var fpsSet = [];
@@ -882,47 +998,53 @@
     if (/^[0-9]+$/.test(String(r.override || '')) && fpsSet.indexOf(Number(r.override)) < 0) fpsSet.push(Number(r.override));
     fpsSet.sort(function(a, b){ return a - b; });
     var effRef = sw.refresh ? String(r.override || pRefresh || 'max') : '';
-    var refHtml = refreshChip('max', '最高', effRef === 'max') + refreshChip('auto', '自动', effRef === 'auto');
+    var refHtml = refreshChip('max', L('最高', 'Max'), effRef === 'max') + refreshChip('auto', L('自动', 'Auto'), effRef === 'auto');
     fpsSet.forEach(function(fps){ refHtml += refreshChip(String(fps), String(fps), effRef === String(fps)); });
     setHTML('ref-chips', refHtml);
     var refChips = $('ref-chips');
     refChips.classList.toggle('disabled', !sw.refresh);
-    var refFoot = '覆盖值：' + (r.override ? r.override : '无（跟随模式配置 REFRESH=' + (p.refresh || '—') + '）');
-    if (!(r.modes && r.modes.length)) refFoot += ' · 未解析到显示模式列表，指定 fps 可能只写 settings';
+    var refFoot = L('覆盖值：', 'Override: ') + (r.override ? r.override : L('无（跟随模式配置 REFRESH=' + (p.refresh || '—') + '）', 'none (follows profile REFRESH=' + (p.refresh || '—') + ')'));
+    if (!(r.modes && r.modes.length)) refFoot += L(' · 未解析到显示模式列表，指定 fps 可能只写 settings', ' · display mode list not parsed; a fixed fps may only be written to settings');
     setText('ref-foot', refFoot);
 
     // 触控
     $('touch-switch').classList.toggle('on', !!sw.touch);
     var touchStatus;
-    if (!sw.touch) touchStatus = t.override === 'off' ? '已关闭 · 已恢复基线' : '已在配置中关闭（TOUCH_ENABLED=0）';
-    else touchStatus = t.applied ? '当前生效：' + t.applied : '已开启，等待应用';
+    if (!sw.touch) touchStatus = t.override === 'off'
+      ? L('已关闭 · 已恢复基线', 'Off · restored to baseline')
+      : L('已在配置中关闭（TOUCH_ENABLED=0）', 'Disabled in config (TOUCH_ENABLED=0)');
+    else touchStatus = t.applied ? L('当前生效：' + t.applied, 'Active: ' + t.applied) : L('已开启，等待应用', 'Enabled, waiting to apply');
     setText('touch-status', touchStatus);
 
     var effTouch = sw.touch ? String(t.override || p.touch || 'normal') : '';
-    setHTML('touch-chips', touchChip('max', '最高采样', effTouch === 'max') + touchChip('normal', '默认', effTouch === 'normal'));
+    setHTML('touch-chips', touchChip('max', L('最高采样', 'Max sampling'), effTouch === 'max') + touchChip('normal', L('默认', 'Default'), effTouch === 'normal'));
     $('touch-chips').classList.toggle('disabled', !sw.touch);
-    setText('touch-foot', '命中 ' + (t.hits || 0) + ' / ' + (t.candidates || 0) + ' 个候选节点 · 覆盖值：' +
-      (t.override ? t.override : '无（跟随模式配置 TOUCH=' + (p.touch || '—') + '）'));
+    setText('touch-foot', L('命中 ' + (t.hits || 0) + ' / ' + (t.candidates || 0) + ' 个候选节点 · 覆盖值：' +
+      (t.override ? t.override : '无（跟随模式配置 TOUCH=' + (p.touch || '—') + '）'),
+      t.hits + ' / ' + (t.candidates || 0) + ' candidate nodes matched · Override: ' +
+      (t.override ? t.override : 'none (follows profile TOUCH=' + (p.touch || '—') + ')')));
   }
 
   /* ---------------- 渲染：应用页 ---------------- */
   function renderFgBar(){
     var st = DATA.state;
     var sw = DATA.switches;
-    var refreshBtn = '<button type="button" class="ghost sm" data-refresh="1">刷新</button>';
+    var refreshBtn = '<button type="button" class="ghost sm" data-refresh="1">' + esc(L('刷新', 'Refresh')) + '</button>';
     if (st.app_active){
       var sub;
       if (st.app_skip === st.app_active){
-        sub = '<span class="warn">已暂停自动接管（App 内手动改过模式或跑分超时）· 当前 ' + esc(modeLabel(st.mode_applied)) + '模式</span>';
+        sub = '<span class="warn">' + esc(L('已暂停自动接管（App 内手动改过模式或跑分超时）· 当前 ' + modeLabel(st.mode_applied) + '模式',
+          'Auto-apply paused (mode changed manually in-app or benchmark timed out) · now ' + modeLabel(st.mode_applied))) + '</span>';
       } else {
-        sub = '已接管 → ' + esc(modeLabel(st.mode_applied)) + '模式 · 离开后恢复 ' + esc(modeLabel(st.app_return)) + '模式';
+        sub = esc(L('已接管 → ' + modeLabel(st.mode_applied) + '模式 · 离开后恢复 ' + modeLabel(st.app_return) + '模式',
+          'Applied → ' + modeLabel(st.mode_applied) + ' · restores ' + modeLabel(st.app_return) + ' on exit'));
       }
       setHTML('fg-bar', '<div class="fg-bar on"><div class="fg-dot"></div>' +
-        '<div class="fg-main"><div class="fg-label">当前前台（守护进程识别）</div>' +
+        '<div class="fg-main"><div class="fg-label">' + esc(L('当前前台（守护进程识别）', 'Foreground (detected by daemon)')) + '</div>' +
         '<div class="fg-pkg">' + esc(fgDisplay(st.app_active)) + '</div>' +
         '<div class="fg-sub">' + sub + '</div></div>' + refreshBtn + '</div>');
     } else {
-      var fg = st.foreground || '未检测到前台应用';
+      var fg = st.foreground || L('未检测到前台应用', 'No foreground app detected');
       var fgListed = false;
       if (st.foreground){
         var instList = DATA.installed || [];
@@ -932,13 +1054,13 @@
           for (var jj = 0; jj < ruleList.length; jj++) if (ruleList[jj].pkg === st.foreground){ fgListed = true; break; }
         }
       }
-      var extra = !sw.app ? '应用独立模式已关闭'
-        : (st.app_skip === '*' ? '已暂停自动接管（手动选择了全局模式）· 点上方开关恢复'
-        : (st.app_skip ? '已暂停自动接管（手动改过模式或跑分超时）'
-        : (fgListed ? ('已设置 ' + modeLabel(assignedMode(st.foreground)) + '模式 · 等待守护进程接管')
-                   : '当前前台不在用户应用列表（桌面 / 系统界面）')));
+      var extra = !sw.app ? L('应用独立模式已关闭', 'Per-app modes are off')
+        : (st.app_skip === '*' ? L('已暂停自动接管（手动选择了全局模式）· 点上方开关恢复', 'Auto-apply paused (a global mode was chosen manually) · tap the switch above to resume')
+        : (st.app_skip ? L('已暂停自动接管（手动改过模式或跑分超时）', 'Auto-apply paused (mode changed manually or benchmark timed out)')
+        : (fgListed ? L('已设置 ' + modeLabel(assignedMode(st.foreground)) + '模式 · 等待守护进程接管', 'Set to ' + modeLabel(assignedMode(st.foreground)) + ' · waiting for the daemon')
+                   : L('当前前台不在用户应用列表（桌面 / 系统界面）', 'Foreground is not a user app (launcher / system UI)'))));
       setHTML('fg-bar', '<div class="fg-bar"><div class="fg-dot"></div>' +
-        '<div class="fg-main"><div class="fg-label">当前前台（守护进程识别）</div>' +
+        '<div class="fg-main"><div class="fg-label">' + esc(L('当前前台（守护进程识别）', 'Foreground (detected by daemon)')) + '</div>' +
         '<div class="fg-pkg">' + esc(st.foreground ? fgDisplay(fg) : fg) + '</div>' +
         '<div class="fg-sub dim">' + esc(extra) + '</div></div>' + refreshBtn + '</div>');
     }
@@ -951,7 +1073,7 @@
   }
   function fgDisplay(pkg){
     var lbl = appLabel(pkg);
-    return lbl ? (lbl + '（' + pkg + '）') : pkg;
+    return lbl ? L(lbl + '（' + pkg + '）', lbl + ' (' + pkg + ')') : pkg;
   }
   // 所有应用都有模式：用户应用默认普通模式（不再有「不接管」）
   function assignedMode(pkg){
@@ -975,27 +1097,39 @@
     return list;
   }
   function fmtAge(sec){
-    if (sec < 60) return '刚刚扫描';
-    if (sec < 3600) return Math.floor(sec / 60) + ' 分钟前扫描';
-    return Math.floor(sec / 3600) + ' 小时前扫描';
+    if (sec < 60) return L('刚刚扫描', 'scanned just now');
+    if (sec < 3600) return L(Math.floor(sec / 60) + ' 分钟前扫描', 'scanned ' + Math.floor(sec / 60) + ' min ago');
+    return L(Math.floor(sec / 3600) + ' 小时前扫描', 'scanned ' + Math.floor(sec / 3600) + ' h ago');
+  }
+  function appNothread(pkg){
+    var list = (DATA && DATA.apps) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].pkg === pkg) return !!list[i].nothread;
+    return false;
   }
   function appRow(pkg){
     var mode = assignedMode(pkg) || 'normal';
+    var nt = appNothread(pkg);
     var label = appLabel(pkg);
     var active = DATA.state.app_active === pkg;
-    var meta = MODE_META[mode] || { color:'#7d879c', soft:'rgba(125,135,156,.14)' };
+    var meta = nt ? { color:'#7d879c', soft:'rgba(125,135,156,.14)' } : (MODE_META[mode] || { color:'#7d879c', soft:'rgba(125,135,156,.14)' });
     var glyph = String(label || pkg).charAt(0).toUpperCase() || '?';
     var opts = MODE_ORDER.map(function(m){
       return '<option value="' + m + '"' + (m === mode ? ' selected' : '') + '>' + modeLabel(m) + '</option>';
     }).join('');
-    var sub = (active ? '接管中 · ' : '') + modeLabel(mode) + '模式' + (label ? ' · ' + pkg : '');
+    var ntOpts = '<option value="on"' + (nt ? '' : ' selected') + '>' + L('线程接管', 'Threads: on') + '</option>' +
+      '<option value="off"' + (nt ? ' selected' : '') + '>' + L('不接管线程', 'Threads: off') + '</option>';
+    var sub = (active ? L('接管中 · ', 'Active · ') : '') + modePhrase(mode) +
+      (nt ? L(' · 不接管线程', ' · threads untouched') : '') + (label ? ' · ' + pkg : '');
     return '<div class="app-row' + (active ? ' active' : '') + '">' +
       '<div class="app-ico" style="color:' + meta.color + ';background:' + meta.soft + '">' + esc(glyph) + '</div>' +
       '<div class="app-info">' +
         '<div class="app-name">' + esc(label || pkg) + '</div>' +
         '<div class="app-pkg">' + esc(sub) + '</div>' +
       '</div>' +
-      '<select class="rule-mode" data-pkg="' + esc(pkg) + '" aria-label="' + esc(pkg) + ' 的模式">' + opts + '</select>' +
+      '<div class="rule-sels">' +
+        '<select class="rule-mode" data-pkg="' + esc(pkg) + '" aria-label="' + esc(L(pkg + ' 的模式', 'Mode for ' + pkg)) + '">' + opts + '</select>' +
+        '<select class="rule-thread" data-pkg="' + esc(pkg) + '" aria-label="' + esc(L(pkg + ' 的线程接管', 'Thread policy for ' + pkg)) + '">' + ntOpts + '</select>' +
+      '</div>' +
     '</div>';
   }
 
@@ -1025,9 +1159,9 @@
     $('apps-switch').classList.toggle('on', !!sw.app);
     var inst = DATA.installed || [];
     var all = appUniverse();
-    setText('app-state', (sw.app ? '已开启' : '已关闭') + ' · ' + all.length + ' 个应用' + (sw.app ? '' : '（不自动切换）'));
+    setText('app-state', (sw.app ? L('已开启', 'On') : L('已关闭', 'Off')) + L(' · ', ' · ') + all.length + L(' 个应用', ' apps') + (!sw.app ? L('（不自动切换）', ' (no auto switching)') : ''));
     renderFgBar();
-    setText('app-count', inst.length ? inst.length + ' 个' : '');
+    setText('app-count', inst.length ? L(inst.length + ' 个', String(inst.length)) : '');
 
     var q = String(APP_FILTER || '').trim().toLowerCase();
     var rows = all.filter(function(p){
@@ -1037,57 +1171,44 @@
     setHTML('app-rows', rows.length
       ? rows.map(appRow).join('')
       : (all.length
-          ? '<div class="empty">没有匹配「' + esc(q) + '」的应用</div>'
-          : '<div class="empty">还没有扫描到用户应用<br>点「重新扫描」，或在下方手动输入包名添加</div>'));
+          ? '<div class="empty">' + esc(L('没有匹配「' + q + '」的应用', 'No apps matching "' + q + '"')) + '</div>'
+          : '<div class="empty">' + L('还没有扫描到用户应用<br>点「重新扫描」，或在下方手动输入包名添加',
+              'No user apps scanned yet<br>Tap "Rescan", or enter a package name below') + '</div>'));
 
     var clr = $('app-clear');
     clr.disabled = !all.length;
     if (!all.length && clr.dataset.armed === '1'){
       clr.dataset.armed = '0';
-      clr.textContent = '全部重置为普通';
+      clr.textContent = L('全部重置为普通', 'Reset all to Normal');
     }
 
     var ts = Number(DATA.installed_at) || 0;
     var foot;
     if (ts > 0 && inst.length){
       var age = Math.max(0, Math.floor(Date.now() / 1000) - ts);
-      foot = '已扫描 ' + inst.length + ' 个用户层（三方）应用，' + fmtAge(age);
+      foot = L('已扫描 ' + inst.length + ' 个用户层（三方）应用，' + fmtAge(age),
+        'Scanned ' + inst.length + ' user (third-party) apps, ' + fmtAge(age));
     } else if (ts > 0){
-      foot = '上次扫描没有发现用户层应用（pm list packages -3 为空）';
+      foot = L('上次扫描没有发现用户层应用（pm list packages -3 为空）', 'Last scan found no user apps (pm list packages -3 was empty)');
     } else {
-      foot = '尚未扫描用户应用';
+      foot = L('尚未扫描用户应用', 'User apps have not been scanned yet');
     }
-    setText('app-foot', foot + ' · 每个应用默认普通模式，选择即保存到 conf/apps.conf，守护进程每 4 秒识别前台应用');
+    setText('app-foot', foot + L(' · 每个应用默认普通模式，选择即保存到 conf/apps.conf，守护进程每 4 秒识别前台应用；线程异常的游戏可设为「不接管线程」',
+      ' · every app defaults to Normal; changes are saved to conf/apps.conf; the daemon detects the foreground app every 4s; set a stuttering game to "Threads: off" if needed'));
 
     maybeAutoScan();
   }
 
   /* ---------------- 渲染：状态页 ---------------- */
-  function renderOps(){
-    var box = $('ops');
-    if (!box) return;
-    if (!OPS.length){
-      htmlOf(box, '<div class="ops-empty">本次打开页面后还没有执行过操作</div>');
-      return;
-    }
-    htmlOf(box, OPS.slice().reverse().map(function(o){
-      return '<div class="ops-line ' + (o.ok ? 'ok' : 'fail') + '">' +
-        '<span class="ops-time">' + o.t + '</span>' +
-        '<span class="ops-sym">' + (o.ok ? '✓' : '✗') + '</span>' +
-        '<span class="ops-text">' + esc(o.text) + '</span>' +
-      '</div>' + (o.detail ? '<div class="ops-detail">' + esc(o.detail) + '</div>' : '');
-    }).join(''));
-  }
-
   function liveCpuText(o){
-    if (!o || !o.dir) return '未探测到';
+    if (!o || !o.dir) return L('未探测到', 'Not detected');
     return (o.governor || '?') + ' · ' + (Number(o.min) > 0 ? fmtCpuRange(o) : '—');
   }
   function liveGpuText(g){
-    if (!g || !g.range || !(Number(g.range[1]) > 0)) return '未探测到';
+    if (!g || !g.range || !(Number(g.range[1]) > 0)) return L('未探测到', 'Not detected');
     var s = (g.governor || '?') + ' · ' + fmtGpuRange(g);
     if (g.adrenoboost !== '' && g.adrenoboost != null) s += ' · boost ' + g.adrenoboost;
-    if (String(g.force_clk) === '1') s += ' · 强制常开';
+    if (String(g.force_clk) === '1') s += L(' · 强制常开', ' · force on');
     return s;
   }
 
@@ -1119,7 +1240,7 @@
       }
       tm = setTimeout(function(){
         try { if (ctrl) ctrl.abort(); } catch(e){}
-        fin(false, new Error('请求超时'));
+        fin(false, new Error(L('请求超时', 'Request timed out')));
       }, ms);
       var opt = { method: 'GET', cache: 'no-store', headers: headers || {} };
       if (typeof AbortController === 'function'){
@@ -1131,7 +1252,7 @@
             if (!r.ok) throw new Error('HTTP ' + r.status);
             fin(true, t);
           });
-        }).catch(function(e){ fin(false, e || new Error('网络错误')); });
+        }).catch(function(e){ fin(false, e || new Error(L('网络错误', 'Network error'))); });
       } catch(e){
         fin(false, e);
       }
@@ -1141,12 +1262,12 @@
     return /^https:\/\/github\.com\/hao553\/Fnn\/[A-Za-z0-9._~\-\/]+$/.test(String(u || ''));
   }
   async function openExternal(url){
-    if (!safeUpdUrl(url)){ toast('链接不合法'); return; }
+    if (!safeUpdUrl(url)){ toast(L('链接不合法', 'Invalid link')); return; }
     if (BRIDGE && SCHED_BIN){
       var r = await ksuExec('am start -a android.intent.action.VIEW -f 0x10000000 -d ' + shq(url));
       if (r.errno === 0) return;
     }
-    try { window.open(url, '_blank'); } catch(e){ toast('无法打开链接'); }
+    try { window.open(url, '_blank'); } catch(e){ toast(L('无法打开链接', 'Cannot open link')); }
   }
   async function checkUpdate(){
     if (UPD.busy) return;
@@ -1155,13 +1276,13 @@
     UPD.msg = '';
     renderUpdate();
     var cur = (DATA && DATA.version) || '';
-    var latest = '', url = UPD_PAGE, notes = '', asset = '', source = 'GitHub Release';
+    var latest = '', url = UPD_PAGE, notes = '', asset = '', source = L('GitHub Release', 'GitHub Release');
     var firstErr = '';
     try {
       var txt = await fetchText(UPD_API, 10000, { 'Accept': 'application/vnd.github+json' });
       var j = JSON.parse(txt);
       latest = String((j && (j.tag_name || j.name)) || '').trim();
-      if (!latest) throw new Error('返回数据缺少版本号');
+      if (!latest) throw new Error(L('返回数据缺少版本号', 'Response has no version tag'));
       if (safeUpdUrl(j.html_url)) url = j.html_url;
       notes = String(j.body || '').trim();
       var as = (j && j.assets) || [];
@@ -1170,8 +1291,8 @@
         if (/\.zip$/i.test(String((as[i] && as[i].name) || '')) && safeUpdUrl(au)){ asset = au; break; }
       }
     } catch(e){
-      firstErr = (e && e.message) || '网络错误';
-      if (/Failed to fetch|NetworkError|Load failed|Network request failed/i.test(firstErr)) firstErr = '网络不可达或请求被拦截';
+      firstErr = (e && e.message) || L('网络错误', 'Network error');
+      if (/Failed to fetch|NetworkError|Load failed|Network request failed/i.test(firstErr)) firstErr = L('网络不可达或请求被拦截', 'Network unreachable or request blocked');
       // 备用源：只读取 module.prop 的 version 字段，不提供 Release 说明
       var alts = [UPD_RAW, UPD_CDN];
       for (var k = 0; k < alts.length; k++){
@@ -1180,7 +1301,7 @@
           var mm = String(mt).match(/^\s*version\s*=\s*([^\r\n]+)/m);
           if (mm && mm[1].trim()){
             latest = mm[1].trim();
-            source = k === 0 ? 'GitHub 源文件' : 'jsDelivr 备用源';
+            source = k === 0 ? L('GitHub 源文件', 'GitHub raw file') : L('jsDelivr 备用源', 'jsDelivr mirror');
             url = UPD_PAGE;
             break;
           }
@@ -1189,7 +1310,8 @@
       if (!latest){
         UPD.busy = false;
         UPD.state = 'error';
-        UPD.msg = '无法连接 GitHub（' + firstErr + '），请检查网络或代理后重试。';
+        UPD.msg = L('无法连接 GitHub（' + firstErr + '），请检查网络或代理后重试。',
+          'Cannot reach GitHub (' + firstErr + '). Check your network or proxy and retry.');
         renderUpdate();
         return;
       }
@@ -1204,7 +1326,8 @@
     var cmp = verCmp(latest, cur);
     if (cmp === null){
       UPD.state = 'error';
-      UPD.msg = '已获取线上版本 ' + latest + '，但当前版本号（' + (cur || '未知') + '）无法比较。';
+      UPD.msg = L('已获取线上版本 ' + latest + '，但当前版本号（' + (cur || '未知') + '）无法比较。',
+        'Fetched online version ' + latest + ', but the current version (' + (cur || 'unknown') + ') cannot be compared.');
     } else if (cmp > 0){
       UPD.state = 'new';
     } else if (cmp === 0){
@@ -1216,32 +1339,36 @@
   }
   function renderUpdate(){
     var cur = (DATA && DATA.version) || '?';
-    setText('upd-cur', '当前版本 v' + cur);
+    setText('upd-cur', L('当前版本 v' + cur, 'Current version v' + cur));
     var btn = $('upd-check');
     if (btn){
       btn.disabled = !!UPD.busy;
-      textOf(btn, UPD.busy ? '检查中…' : (UPD.state === 'idle' ? '检查更新' : '重新检查'));
+      textOf(btn, UPD.busy ? L('检查中…', 'Checking…') : (UPD.state === 'idle' ? L('检查更新', 'Check for updates') : L('重新检查', 'Check again')));
     }
     var ver = String(UPD.latest || '').replace(/^v/i, '');
     var html = '';
     if (UPD.state === 'idle'){
-      html = '<div class="upd-state">点右上角按钮查询 GitHub 上是否有新版本发布。也可以先在状态页确认当前版本，再检查更新。</div>';
+      html = '<div class="upd-state">' + esc(L('点右上角按钮查询 GitHub 上是否有新版本发布。也可以先在状态页确认当前版本，再检查更新。',
+        'Tap the button on the right to check GitHub for a new release.')) + '</div>';
     } else if (UPD.state === 'checking'){
-      html = '<div class="upd-state">正在查询 GitHub Releases…</div>';
+      html = '<div class="upd-state">' + esc(L('正在查询 GitHub Releases…', 'Querying GitHub Releases…')) + '</div>';
     } else if (UPD.state === 'latest'){
-      html = '<div class="upd-state ok">已是最新版本 · v' + esc(ver) + '（' + esc(UPD.at) + ' 检查）</div>';
+      html = '<div class="upd-state ok">' + esc(L('已是最新版本 · v' + ver + '（' + UPD.at + ' 检查）', 'Up to date · v' + ver + ' (checked ' + UPD.at + ')')) + '</div>';
     } else if (UPD.state === 'ahead'){
-      html = '<div class="upd-state">当前版本高于线上最新发布版（v' + esc(ver) + '），属于开发中版本。</div>';
+      html = '<div class="upd-state">' + esc(L('当前版本高于线上最新发布版（v' + ver + '），属于开发中版本。',
+        'This version is ahead of the latest public release (v' + ver + '); development build.')) + '</div>';
     } else if (UPD.state === 'new'){
-      html = '<div class="upd-state new">发现新版本 v' + esc(ver) + '（来源：' + esc(UPD.source || 'GitHub') + ' · ' + esc(UPD.at) + ' 检查）</div>';
+      html = '<div class="upd-state new">' + esc(L('发现新版本 v' + ver + '（来源：' + (UPD.source || 'GitHub') + ' · ' + UPD.at + ' 检查）',
+        'New version available: v' + ver + ' (source: ' + (UPD.source || 'GitHub') + ' · checked ' + UPD.at + ')')) + '</div>';
       if (UPD.notes) html += '<div class="upd-notes">' + esc(UPD.notes.slice(0, 1200)) + '</div>';
       html += '<div class="upd-actions">';
-      if (UPD.asset) html += '<button type="button" class="ghost sm primary" data-open="' + esc(UPD.asset) + '">下载安装包 ZIP</button>';
-      html += '<button type="button" class="ghost sm" data-open="' + esc(UPD.url || UPD_PAGE) + '">打开 Release 页面</button>';
-      html += '</div><div class="upd-state" style="margin-top:8px">下载后按平时的方式在模块管理器里刷入，重启生效。</div>';
+      if (UPD.asset) html += '<button type="button" class="ghost sm primary" data-open="' + esc(UPD.asset) + '">' + esc(L('下载安装包 ZIP', 'Download ZIP')) + '</button>';
+      html += '<button type="button" class="ghost sm" data-open="' + esc(UPD.url || UPD_PAGE) + '">' + esc(L('打开 Release 页面', 'Open release page')) + '</button>';
+      html += '</div><div class="upd-state" style="margin-top:8px">' + esc(L('下载后按平时的方式在模块管理器里刷入，重启生效。',
+        'Flash it in your module manager as usual after downloading, then reboot.')) + '</div>';
     } else if (UPD.state === 'error'){
-      html = '<div class="upd-state err">' + esc(UPD.msg || '检查失败') + '</div>' +
-        '<div class="upd-actions"><button type="button" class="ghost sm" data-open="' + esc(UPD_PAGE) + '">用浏览器打开 Releases</button></div>';
+      html = '<div class="upd-state err">' + esc(UPD.msg || L('检查失败', 'Check failed')) + '</div>' +
+        '<div class="upd-actions"><button type="button" class="ghost sm" data-open="' + esc(UPD_PAGE) + '">' + esc(L('用浏览器打开 Releases', 'Open Releases in browser')) + '</button></div>';
     }
     htmlOf($('upd-body'), html);
   }
@@ -1251,21 +1378,23 @@
     var mode = appliedMode();
     var mem = DATA.mem || {}, cpu = DATA.cpu || {};
     var rows = [
-      ['当前模式', mode ? modeLabel(mode) + '模式' + (st.mode_target && st.mode_target !== mode ? '（目标 ' + st.mode_target + '）' : '') : '未初始化'],
-      ['平台', (DATA.platform.name || '—') + (DATA.platform.id ? '（' + DATA.platform.id + '）' : '')],
-      ['小核集群', liveCpuText(cpu.little)],
-      ['大核集群', liveCpuText(cpu.big)],
+      [L('当前模式', 'Current mode'), mode ? modePhrase(mode) + (st.mode_target && st.mode_target !== mode ? L('（目标 ' + st.mode_target + '）', ' (target ' + st.mode_target + ')') : '') : L('未初始化', 'Not initialized')],
+      [L('平台', 'Platform'), (platName() || '—') + (DATA.platform.id ? L('（' + DATA.platform.id + '）', ' (' + DATA.platform.id + ')') : '')],
+      [L('小核集群', 'Little cluster'), liveCpuText(cpu.little)],
+      [L('大核集群', 'Big cluster'), liveCpuText(cpu.big)],
       ['GPU', liveGpuText(cpu.gpu)],
-      ['刷新率', sw.refresh ? ((DATA.refresh && DATA.refresh.applied) || '已开启') : '已关闭'],
-      ['触控采样率', sw.touch ? ((DATA.touch && DATA.touch.applied) || '已开启') : '已关闭'],
-      ['内存', (mem.total_gib || '?') + ' GiB（' + (mem.capacity_gb || '?') + 'GB 档）· 颗粒 ' + (mem.vendor || '未检测到') + (mem.zram ? ' · ' + mem.zram : '')],
-      ['内存微调', mem.applied || '—'],
-      ['线程亲和性', cpusetBrief(DATA.cpuset)],
-      ['线程调度', threadBrief(DATA.thread)],
-      ['应用独立模式', (sw.app ? '开启' : '关闭') + ' · ' + Math.max((DATA.apps || []).length, (DATA.installed || []).length) + ' 个应用' + (st.app_skip === '*' ? ' · 已手动锁定（全局模式优先）' : '') + (st.app_active ? ' · 接管中 ' + (appLabel(st.app_active) || st.app_active) : '')],
-      ['调度引擎', '内置（不依赖 fas-rs / Uperf / Scene）'],
-      ['守护进程', st.daemon_running ? '运行中（pid ' + st.daemon_pid + '）' : '未运行'],
-      ['守护重写', (sw.guard ? '开' : '关') + (sw.guard_lock_freq ? ' · 含 min/max 频率' : ' · 仅 governor / schedutil')]
+      [L('刷新率', 'Refresh rate'), sw.refresh ? ((DATA.refresh && DATA.refresh.applied) || L('已开启', 'On')) : L('已关闭', 'Off')],
+      [L('触控采样率', 'Touch sampling rate'), sw.touch ? ((DATA.touch && DATA.touch.applied) || L('已开启', 'On')) : L('已关闭', 'Off')],
+      [L('内存', 'Memory'), (mem.total_gib || '?') + L(' GiB（', ' GiB (') + (mem.capacity_gb || '?') + L('GB 档）· 颗粒 ', 'GB tier) · NAND ') + (mem.vendor || L('未检测到', 'not detected')) + (mem.zram ? ' · ' + mem.zram : '')],
+      [L('内存微调', 'Memory tuning'), mem.applied || '—'],
+      [L('线程亲和性', 'Thread affinity'), cpusetBrief(DATA.cpuset)],
+      [L('线程调度', 'Thread scheduling'), (sw.thread === false) ? L('已关闭（使用外部线程模块）', 'Off (external thread module)') : threadBrief(DATA.thread)],
+      [L('应用独立模式', 'Per-app modes'), (sw.app ? L('开启', 'On') : L('关闭', 'Off')) + ' · ' + Math.max((DATA.apps || []).length, (DATA.installed || []).length) + L(' 个应用', ' apps') + (st.app_skip === '*' ? L(' · 已手动锁定（全局模式优先）', ' · manually locked (global mode wins)') : '') + (st.app_active ? L(' · 接管中 ', ' · active ') + (appLabel(st.app_active) || st.app_active) : '')],
+      [L('调度引擎', 'Scheduler engine'), (sw.thread === false)
+        ? L('内置调频 + 外部线程模块（内置线程调度已关闭）', 'Built-in scaling + external thread module (built-in thread scheduling off)')
+        : L('内置（不依赖 fas-rs / Uperf / Scene）', 'Built-in (no fas-rs / Uperf / Scene)')],
+      [L('守护进程', 'Daemon'), st.daemon_running ? L('运行中（pid ' + st.daemon_pid + '）', 'Running (pid ' + st.daemon_pid + ')') : L('未运行', 'Not running')],
+      [L('守护重写', 'Guard rewrite'), (sw.guard ? L('开', 'On') : L('关', 'Off')) + (sw.guard_lock_freq ? L(' · 含 min/max 频率', ' · including min/max freq') : L(' · 仅 governor / schedutil', ' · governor / schedutil only'))]
     ];
     setHTML('status-rows', rows.map(function(r){
       return '<div class="kv"><span class="kv-k">' + esc(r[0]) + '</span><span class="kv-v">' + esc(r[1]) + '</span></div>';
@@ -1274,8 +1403,9 @@
     var tail = DATA.log_tail || [];
     setHTML('logs', tail.length
       ? tail.map(function(l){ return '<div class="log-raw">' + esc(l) + '</div>'; }).join('')
-      : '<div class="ops-empty">暂无日志</div>');
-    renderOps();
+      : '<div class="ops-empty">' + esc(L('暂无日志', 'No logs yet')) + '</div>');
+    var fb = $('fb-ver');
+    if (fb) textOf(fb, 'Fnn v' + (DATA.version || '?'));
     renderUpdate();
   }
 
@@ -1317,13 +1447,32 @@
       if (go) switchTab(go.dataset.goto);
     });
 
+    $('lang-btn').addEventListener('click', function(){
+      setLang(LANG === 'en' ? 'zh' : 'en');
+    });
+    $('lang-chips').addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('[data-lang]') : null;
+      if (b) setLang(b.getAttribute('data-lang'));
+    });
+
     $('seg').addEventListener('click', function(e){
       var b = e.target.closest ? e.target.closest('button[data-mode]') : null;
       if (!b || !BRIDGE) return;
       var mode = b.dataset.mode;
       if (!MODE_META[mode]) return;
       runAction('mode ' + mode, function(){
-        return '当前模式：' + modeLabel((DATA && DATA.state.mode_applied) || mode) + '模式';
+        return L('当前模式：' + modeLabel((DATA && DATA.state.mode_applied) || mode) + '模式',
+          'Current mode: ' + modeLabel((DATA && DATA.state.mode_applied) || mode));
+      });
+    });
+
+    $('thread-switch').addEventListener('click', function(){
+      if (!BRIDGE || !DATA) return;
+      var turningOn = !(DATA.switches && DATA.switches.thread);
+      runAction(turningOn ? 'thread on' : 'thread off', function(){
+        return (DATA.switches && DATA.switches.thread)
+          ? L('内置线程调度：已开启', 'Built-in thread scheduling: on')
+          : L('内置线程调度：已关闭（使用外部线程模块）', 'Built-in thread scheduling: off (external thread module)');
       });
     });
 
@@ -1331,8 +1480,10 @@
       if (!BRIDGE || !DATA) return;
       var turningOn = !DATA.switches.refresh;
       runAction(turningOn ? 'refresh on' : 'refresh off', function(){
-        if (!DATA.switches.refresh) return DATA.refresh.override === 'off' ? '刷新率：已关闭（恢复系统默认）' : '刷新率仍为关闭：conf 里 REFRESH_ENABLED=0';
-        return '刷新率：' + (DATA.refresh.applied || '已开启');
+        if (!DATA.switches.refresh) return DATA.refresh.override === 'off'
+          ? L('刷新率：已关闭（恢复系统默认）', 'Refresh rate: off (system default restored)')
+          : L('刷新率仍为关闭：conf 里 REFRESH_ENABLED=0', 'Refresh rate still off: REFRESH_ENABLED=0 in config');
+        return L('刷新率：', 'Refresh rate: ') + (DATA.refresh.applied || L('已开启', 'on'));
       });
     });
     $('ref-chips').addEventListener('click', function(e){
@@ -1341,7 +1492,7 @@
       var val = b.dataset.ref;
       if (!/^(max|auto|[0-9]{2,3})$/.test(val)) return;
       runAction('refresh ' + val, function(){
-        return '刷新率：' + ((DATA.refresh && DATA.refresh.applied) || '已应用');
+        return L('刷新率：', 'Refresh rate: ') + ((DATA.refresh && DATA.refresh.applied) || L('已应用', 'applied'));
       });
     });
 
@@ -1349,8 +1500,10 @@
       if (!BRIDGE || !DATA) return;
       var turningOn = !DATA.switches.touch;
       runAction(turningOn ? 'touch on' : 'touch off', function(){
-        if (!DATA.switches.touch) return DATA.touch.override === 'off' ? '触控：已关闭（恢复基线）' : '触控仍为关闭：conf 里 TOUCH_ENABLED=0';
-        return '触控：' + (DATA.touch.applied || '已开启');
+        if (!DATA.switches.touch) return DATA.touch.override === 'off'
+          ? L('触控：已关闭（恢复基线）', 'Touch: off (baseline restored)')
+          : L('触控仍为关闭：conf 里 TOUCH_ENABLED=0', 'Touch still off: TOUCH_ENABLED=0 in config');
+        return L('触控：', 'Touch: ') + (DATA.touch.applied || L('已开启', 'on'));
       });
     });
     $('touch-chips').addEventListener('click', function(e){
@@ -1359,7 +1512,7 @@
       var val = b.dataset.touch;
       if (val !== 'max' && val !== 'normal') return;
       runAction('touch ' + val, function(){
-        return '触控：' + ((DATA.touch && DATA.touch.applied) || '已应用');
+        return L('触控：', 'Touch: ') + ((DATA.touch && DATA.touch.applied) || L('已应用', 'applied'));
       });
     });
 
@@ -1368,8 +1521,8 @@
       var locked = DATA.state && DATA.state.app_skip === '*' && DATA.switches.app;
       var turningOn = locked ? true : !DATA.switches.app;
       runAction(turningOn ? 'app on' : 'app off', function(){
-        if (locked) return '应用自动接管已恢复';
-        return turningOn ? '应用独立模式已开启' : '应用独立模式已关闭';
+        if (locked) return L('应用自动接管已恢复', 'Per-app auto-apply resumed');
+        return turningOn ? L('应用独立模式已开启', 'Per-app modes enabled') : L('应用独立模式已关闭', 'Per-app modes disabled');
       });
     });
 
@@ -1377,18 +1530,30 @@
       var rf = e.target.closest ? e.target.closest('[data-refresh]') : null;
       if (!rf || !BRIDGE || BUSY) return;
       runAction('app fg', function(){
-        return '前台：' + ((DATA.state && DATA.state.foreground) || '未检测到');
+        return L('前台：', 'Foreground: ') + ((DATA.state && DATA.state.foreground) || L('未检测到', 'not detected'));
       });
     });
 
     $('app-rows').addEventListener('change', function(e){
       var sel = e.target.closest ? e.target.closest('select.rule-mode') : null;
-      if (!sel || !BRIDGE || BUSY) return;
-      var pkg = sel.dataset.pkg || '';
-      var mode = sel.value;
-      if (!safePkg(pkg) || !MODE_META[mode]) return;
-      runAction('app set ' + pkg + ' ' + mode, function(){
-        return '已切换：' + (appLabel(pkg) || pkg) + ' → ' + modeLabel(mode) + '模式';
+      var th = sel ? null : (e.target.closest ? e.target.closest('select.rule-thread') : null);
+      if ((!sel && !th) || !BRIDGE || BUSY) return;
+      var pkg = (sel || th).dataset.pkg || '';
+      if (!safePkg(pkg)) return;
+      if (sel){
+        var mode = sel.value;
+        if (!MODE_META[mode]) return;
+        runAction('app set ' + pkg + ' ' + mode, function(){
+          return L('已切换：' + (appLabel(pkg) || pkg) + ' → ' + modeLabel(mode) + '模式',
+            'Changed: ' + (appLabel(pkg) || pkg) + ' → ' + modeLabel(mode));
+        });
+        return;
+      }
+      var noTh = th.value === 'off';
+      runAction('app nothread ' + pkg + ' ' + (noTh ? 'on' : 'off'), function(){
+        return noTh
+          ? L('已设为不接管线程：' + (appLabel(pkg) || pkg), 'Threads left untouched: ' + (appLabel(pkg) || pkg))
+          : L('已恢复接管线程：' + (appLabel(pkg) || pkg), 'Threads managed again: ' + (appLabel(pkg) || pkg));
       });
     });
     $('app-scan').addEventListener('click', function(){
@@ -1396,7 +1561,8 @@
       LAST_SCAN_TRY = Date.now();
       runAction('app scan --force', function(){
         var n = (DATA && DATA.installed) ? DATA.installed.length : 0;
-        return n ? ('已扫描到 ' + n + ' 个用户应用，应用名已更新') : '没有扫描到用户应用';
+        return n ? L('已扫描到 ' + n + ' 个用户应用，应用名已更新', 'Scanned ' + n + ' user apps, names updated')
+                 : L('没有扫描到用户应用', 'No user apps found');
       });
     });
     $('app-filter').addEventListener('input', function(){
@@ -1411,13 +1577,13 @@
       var pkg = String(input.value || '').trim();
       var mode = modeEl.value;
       if (!validPkg(pkg)){
-        toast('包名格式不正确，例如 com.foo.game');
+        toast(L('包名格式不正确，例如 com.foo.game', 'Invalid package name, e.g. com.foo.game'));
         return;
       }
       if (!MODE_META[mode]) return;
       runAction('app set ' + pkg + ' ' + mode, function(){
         input.value = '';
-        return '已保存：' + pkg + ' → ' + modeLabel(mode) + '模式';
+        return L('已保存：' + pkg + ' → ' + modeLabel(mode) + '模式', 'Saved: ' + pkg + ' → ' + modeLabel(mode));
       });
     }
     $('app-add').addEventListener('click', addRule);
@@ -1427,16 +1593,22 @@
 
     $('app-clear').addEventListener('click', function(){
       if (!BRIDGE || BUSY || !DATA) return;
-      confirmClick(this, '全部重置为普通', '再点一次确认重置', function(){
-        runAction('app clear', '已重置全部应用为普通模式');
-      });
+      confirmClick(this,
+        function(){ return L('全部重置为普通', 'Reset all to Normal'); },
+        L('再点一次确认重置', 'Tap again to confirm reset'),
+        function(){
+          runAction('app clear', L('已重置全部应用为普通模式', 'All apps reset to Normal'));
+        });
     });
 
     $('restore-btn').addEventListener('click', function(){
       if (!BRIDGE || BUSY) return;
-      confirmClick(this, '恢复基线（sched restore）', '再点一次确认恢复基线', function(){
-        runAction('restore', '已恢复基线');
-      });
+      confirmClick(this,
+        function(){ return L('恢复基线（sched restore）', 'Restore baseline (sched restore)'); },
+        L('再点一次确认恢复基线', 'Tap again to confirm restore'),
+        function(){
+          runAction('restore', L('已恢复基线', 'Baseline restored'));
+        });
     });
 
     $('upd-check').addEventListener('click', function(){
@@ -1467,12 +1639,13 @@
     if (!BRIDGE){
       PHONE.classList.add('app-loading', 'no-bridge');
       setText('ver', 'v?');
-      setText('device-name', '未连接 Root WebUI');
+      setText('device-name', L('未连接 Root WebUI', 'Root WebUI not connected'));
       var pill = $('daemon-pill');
       pill.className = 'daemon off';
-      pill.innerHTML = '<i></i><span>未连接</span>';
-      setText('boot-title', '未检测到 Root WebUI 接口');
-      setText('boot-sub', '请从 KernelSU / APatch（或带 WebUI 的管理器）的模块页面点「打开」进入本页。直接用浏览器打开时没有 window.ksu，无法读取或修改设备状态。');
+      pill.innerHTML = '<i></i><span>' + esc(L('未连接', 'Disconnected')) + '</span>';
+      setText('boot-title', L('未检测到 Root WebUI 接口', 'Root WebUI bridge not detected'));
+      setText('boot-sub', L('请从 KernelSU / APatch（或带 WebUI 的管理器）的模块页面点「打开」进入本页。直接用浏览器打开时没有 window.ksu，无法读取或修改设备状态。',
+        'Open this page from the module page in KernelSU / APatch (or a manager with WebUI support). Opened directly in a browser there is no window.ksu, so device state cannot be read or changed.'));
       $('boot-retry').hidden = true;
       return;
     }
@@ -1481,7 +1654,7 @@
       if (typeof window.ksu.fullScreen === 'function'){
         try { window.ksu.fullScreen(true); } catch(e){}
       }
-      setText('boot-title', '正在读取模块状态…');
+      setText('boot-title', L('正在读取模块状态…', 'Reading module status…'));
       setText('boot-sub', '');
       PHONE.classList.add('app-loading');
       var r = await ksuExec(FIND_CMD);
@@ -1491,7 +1664,9 @@
         bin = lines[lines.length - 1].trim();
       }
       if (!bin || bin.charAt(0) !== '/'){
-        bootFail('未找到模块入口 sched', '请确认 Fnn 模块已安装并启用（模块 id 为 perf-sched，预期位置 /data/adb/modules/perf-sched/sched）。如刚更新模块，请重启后再打开。');
+        bootFail(L('未找到模块入口 sched', 'Module entry "sched" not found'),
+          L('请确认 Fnn 模块已安装并启用（模块 id 为 perf-sched，预期位置 /data/adb/modules/perf-sched/sched）。如刚更新模块，请重启后再打开。',
+            'Make sure the Fnn module is installed and enabled (module id perf-sched, expected at /data/adb/modules/perf-sched/sched). If you just updated it, reboot and open again.'));
         return;
       }
       SCHED_BIN = bin;
@@ -1504,7 +1679,8 @@
         manualRefresh(true);
       }, 10000);
     } catch(e){
-      bootFail('无法读取模块状态', String((e && e.message) || e) + '。请确认模块已启用且 sched 可执行，点重试。');
+      bootFail(L('无法读取模块状态', 'Failed to read module status'),
+        String((e && e.message) || e) + L('。请确认模块已启用且 sched 可执行，点重试。', '. Make sure the module is enabled and sched is executable, then retry.'));
     }
   }
 
@@ -1528,6 +1704,7 @@
   }, 1000);
 
   bindEvents();
+  applyLang();
   boot();
 })();
 </script>

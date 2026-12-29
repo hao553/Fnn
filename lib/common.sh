@@ -9,7 +9,7 @@
 #   SCHED_SDCARD        外置存储根（默认 /sdcard）
 #   SCHED_MODULES_DIR   Magisk 模块目录（默认 /data/adb/modules）
 
-SCHED_VERSION="1.1.4"
+SCHED_VERSION="1.2.1"
 
 SCHED_HOME="${SCHED_HOME:-/data/adb/perf-sched}"
 SCHED_SYS="${SCHED_SYS_ROOT:-/sys}"
@@ -38,9 +38,10 @@ STATE_SUMMARY="$STATE_DIR/summary.txt"
 STATE_DAEMON_PID="$STATE_DIR/daemon.pid"
 STATE_THREAD_ACTIVE="$STATE_DIR/thread_active"   # 生效配置：auto|规则|名额|门槛|确认|保护|动态窗口... 或 rules|规则文件
 STATE_THREAD_APPLIED="$STATE_DIR/thread_applied" # 每行 tid|mask|comm（已绑定的线程）
-STATE_THREAD_SAMPLE="$STATE_DIR/thread_sample"   # 自动选核采样：首行 total|target|ts，随后 tid|ticks|smooth|comm|role|up|usum|dn|lchg
+STATE_THREAD_SAMPLE="$STATE_DIR/thread_sample"   # 自动选核采样：首行 total|target|ts，随后 tid|ticks|smooth|comm|role|up|usum|dn|lchg|spk
 STATE_THREAD_PENDING="$STATE_DIR/thread_pending" # 待确认的大核归属：轮数|tid:mask,...
 STATE_THREAD_FG="$STATE_DIR/thread_fg"           # 守护进程复用前台识别：时间戳|包名（- 表示无目标）
+STATE_THREAD_ENGINE="$STATE_DIR/thread_engine"   # 内置线程调度总开关：1=内置 0=关闭（交给外部线程模块）
 LOCK_DIR="$SCHED_HOME/.lock"
 
 # 应用独立模式管理的状态文件与规则文件
@@ -67,6 +68,7 @@ VM_KNOBS="swappiness dirty_ratio dirty_background_ratio dirty_writeback_centisec
 : "${TOUCH_ENABLED:=1}"      # 触控采样率调整开关（1 开 / 0 关）；关时恢复基线并跳过该层
 : "${APP_MODE_ENABLED:=1}"   # 应用独立模式管理开关（1 开 / 0 关），也可用 sched app on|off 临时覆盖
 : "${APP_SCAN_TTL:=300}"     # 已安装应用列表缓存有效期（秒），过期后页面 / sched app scan 会重新扫描
+: "${THREAD_ENGINE_ENABLED:=0}" # 内置线程调度总开关（1 开 / 0 关，默认关：实验性，未适配所有游戏）；关时跳过 cpuset 与线程绑核，可改用外部线程模块
 
 [ -f "$CONF_DIR/sched.conf" ] && . "$CONF_DIR/sched.conf"
 

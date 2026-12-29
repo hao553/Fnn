@@ -93,7 +93,7 @@ spawn_benchmark_timer() {
 
 # 应用一个模式：加载配置 → 探测环境 → 写 CPU/GPU → 显示层 → 内存微调 → 状态
 apply_mode() {
-  local _mode=$1 _src=${2:-cli} _rf _tf _now
+  local _mode=$1 _src=${2:-cli} _rf _tf _now _pd _th_off=0
 
   mode_is_valid "$_mode" || { err "未知模式: $_mode"; return 1; }
   load_profile "$_mode" || { err "缺少配置文件: $PROFILE_DIR/$_mode.conf"; return 1; }
@@ -111,6 +111,13 @@ apply_mode() {
   # CPU / GPU 始终由本模块直接调频（内置调度，不依赖外部管理器）
   apply_cpu_role LITTLE "$POLICY_LITTLE"
   apply_cpu_role BIG "$POLICY_BIG"
+  # 多于两个集群时（如 6 Gen 4 的 1+3+4），中间集群也套用大核参数
+  for _pd in "$SCHED_SYS"/devices/system/cpu/cpufreq/policy*; do
+    [ -d "$_pd" ] || continue
+    [ "$_pd" = "$POLICY_LITTLE" ] && continue
+    [ "$_pd" = "$POLICY_BIG" ] && continue
+    apply_cpu_role BIG "$_pd"
+  done
   apply_gpu
 
   # 显示层：刷新率（覆盖值优先，其次模式配置；开关关闭时恢复系统默认并跳过该层）
@@ -132,8 +139,15 @@ apply_mode() {
   # 否则保留 profile 的 CPUSET_TOP_APP（退回原来的 cpuset 分组行为）
   THREAD_ACTIVE=0
   THREAD_ACTIVE_RULES=""
-  if thread_prepare; then
-    CPUSET_TOP_APP="all"
+  if thread_engine_enabled; then
+    if thread_prepare; then
+      CPUSET_TOP_APP="all"
+    fi
+  else
+    # 内置线程调度总开关已关闭：不写 cpuset、不绑定线程，交给用户自己的线程调度模块
+    CPUSET_ENABLED=0
+    THREAD_ACTIVE_MODE=""
+    _th_off=1
   fi
 
   # 线程亲和性（cpuset）：profile 启用时写入，否则恢复基线
@@ -141,6 +155,9 @@ apply_mode() {
 
   # 线程级调度：启用则记录并开始绑定 / 采样；否则恢复之前绑定
   thread_sync_mode
+  if [ "${_th_off:-0}" = "1" ]; then
+    log "内置线程调度已关闭：跳过 cpuset 分组与线程绑定（使用外部线程模块）"
+  fi
 
   # 固化守护规格
   if [ "${GUARD_ENABLED:-1}" = "1" ] && [ -s "$STATE_GUARD_TMP" ]; then
@@ -210,8 +227,13 @@ GPU: $(read_val "$GPU_DEVFREQ/governor")  $(read_val "$GPU_DEVFREQ/min_freq") ~ 
   _cs=$(cpuset_current_line 2>/dev/null) && _out="${_out}
 线程亲和性: $_cs"
 
-  _ts=$(thread_summary_text 2>/dev/null) && _out="${_out}
+  if thread_engine_enabled; then
+    _ts=$(thread_summary_text 2>/dev/null) && _out="${_out}
 线程调度: $_ts"
+  else
+    _out="${_out}
+线程调度: 已关闭（内置线程调度关闭，使用外部线程模块）"
+  fi
 
   printf '%s\n' "$_out" > "$STATE_SUMMARY"
 }
@@ -423,6 +445,11 @@ cmd_status() {
   else
     say "应用独立模式: 关闭"
   fi
+  if thread_engine_enabled; then
+    say "内置线程调度: 开"
+  else
+    say "内置线程调度: 关（使用外部线程模块，不写 cpuset / 不绑定线程）"
+  fi
 
   _dl=$(read_val "$STATE_BENCH_DEADLINE")
   if [ -n "$_dl" ] && is_uint "$_dl"; then
@@ -510,7 +537,9 @@ cmd_detect() {
     say "cpuset: 未找到 cpuset 目录（跳过线程亲和性）"
   fi
 
-  if [ -f "$STATE_THREAD_ACTIVE" ] && thread_active_parse; then
+  if ! thread_engine_enabled; then
+    say "线程调度: 已关闭（内置线程调度关闭，使用外部线程模块）"
+  elif [ -f "$STATE_THREAD_ACTIVE" ] && thread_active_parse; then
     if [ "$TH_ACTIVE_MODE" = "auto" ]; then
       if [ -n "$TH_ACTIVE_RULES" ]; then
         say "线程调度: 已启用（自动选核，已绑定 $(thread_applied_count) 个线程；固定规则 $TH_ACTIVE_RULES）"
@@ -526,7 +555,11 @@ cmd_detect() {
     say "线程调度: 未启用（默认 profiles/threads.conf）"
   fi
 
-  say "调度引擎: 内置（不依赖 fas-rs / Uperf / Scene）"
+  if thread_engine_enabled; then
+    say "调度引擎: 内置（不依赖 fas-rs / Uperf / Scene）"
+  else
+    say "调度引擎: 内置调频（CPU / GPU / 显示 / 内存）+ 外部线程模块（内置线程调度已关闭）"
+  fi
   say "GUARD_ENABLED=${GUARD_ENABLED}  GUARD_LOCK_FREQ=${GUARD_LOCK_FREQ}  BENCHMARK_TIMEOUT=${BENCHMARK_TIMEOUT}"
   return 0
 }
@@ -570,7 +603,7 @@ cmd_restore() {
         "$STATE_THREAD_ACTIVE" "$STATE_THREAD_ACTIVE.tmp" "$STATE_THREAD_APPLIED" \
         "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" \
         "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
-        "$STATE_THREAD_APPLIED.tmp" "$STATE_THREAD_FG"
+        "$STATE_THREAD_APPLIED.tmp" "$STATE_THREAD_FG" "$STATE_THREAD_ENGINE"
   release_lock
   say "已恢复基线（CPU / GPU / 刷新率 / 触控 / 内存 vm / 线程亲和性 / 线程调度 / 应用接管状态）"
   say "提示：跑分等模式下改过的 governor 已切回，守护进程若在运行请手动停掉"

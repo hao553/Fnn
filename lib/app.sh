@@ -4,6 +4,10 @@
 # 规则文件：$SCHED_HOME/conf/apps.conf，每行 "包名|模式"（normal|powersave|gaming|benchmark）
 #   com.example.game|gaming
 #   com.antutu.ABenchMark|benchmark
+# 可选第三列 |nothread：「不接管线程」——该应用在前台时内置线程调度释放全部绑定，
+# 线程交还系统默认调度（模式切换 / CPU / GPU 调频不受影响）：
+#   com.tencent.KiHan|gaming|nothread
+#   扫描到火影忍者手游（com.tencent.KiHan）时默认推荐 gaming|nothread。
 # 所有扫描到的用户应用都会有规则：没有单独设置的一律默认 normal（不存在「不接管」状态）；
 # `sched app scan` 扫描用户层应用（pm list packages -3）后自动给缺失的应用补 pkg|normal。
 # 守护进程按 APP_POLL_INTERVAL（默认 4 秒）识别一次前台应用：
@@ -57,6 +61,23 @@ app_lookup() {
     fi
   done < "$APP_RULES_FILE"
   return 0
+}
+
+# 查包名是否设为「不接管线程」（规则第三列 nothread）
+app_thread_is_nothread() {
+  local _pkg=$1 _p _m _nt _rest
+  [ -n "$_pkg" ] || return 1
+  [ -f "$APP_RULES_FILE" ] || return 1
+  while IFS='|' read -r _p _m _nt _rest || [ -n "$_p" ]; do
+    _p=${_p#"${_p%%[![:space:]]*}"}; _p=${_p%"${_p##*[![:space:]]}"}
+    _nt=${_nt#"${_nt%%[![:space:]]*}"}; _nt=${_nt%"${_nt##*[![:space:]]}"}
+    case "$_p" in ''|\#*) continue ;; esac
+    if [ "$_p" = "$_pkg" ]; then
+      [ "$_nt" = "nothread" ] && return 0
+      return 1
+    fi
+  done < "$APP_RULES_FILE"
+  return 1
 }
 
 app_has_rules() {
@@ -134,15 +155,19 @@ app_fill_defaults() {
     {
       p = $1; gsub(/[ \t\r]/, "", p)
       m = $2; gsub(/[ \t\r]/, "", m)
+      nt = $3; gsub(/[ \t\r]/, "", nt)
       if (p == "" || (p in done)) next
       if (m != "normal" && m != "gaming" && m != "benchmark" && m != "powersave") m = "normal"
       done[p] = 1
-      print p "|" m
+      print p "|" m (nt == "nothread" ? "|nothread" : "")
     }
     END {
       for (i = 1; i <= n; i++) {
         p = order[i]
-        if (!(p in done) && p ~ /^[A-Za-z0-9_.]+$/) print p "|normal"
+        if (!(p in done) && p ~ /^[A-Za-z0-9_.]+$/) {
+          if (p == "com.tencent.KiHan") print p "|gaming|nothread"
+          else print p "|normal"
+        }
       }
     }
   ' "$STATE_APP_INSTALLED" "$APP_RULES_FILE" > "$_tmp" && mv -f "$_tmp" "$APP_RULES_FILE"
@@ -302,11 +327,29 @@ app_rule_set() {
     /^[[:space:]]*#/ || NF < 2 { print; next }
     {
       k = $1; gsub(/[ \t\r]/, "", k)
-      if (k == p) { print p "|" m; seen = 1; next }
+      nt = $3; gsub(/[ \t\r]/, "", nt)
+      if (k == p) { print p "|" m (nt == "nothread" ? "|nothread" : ""); seen = 1; next }
       print
     }
     END { if (!seen) print p "|" m }
-  ' "$APP_RULES_FILE" > "$_tmp" && mv "$_tmp" "$APP_RULES_FILE"
+  ' "$APP_RULES_FILE" > "$_tmp" && mv -f "$_tmp" "$APP_RULES_FILE"
+}
+
+# 设置 / 取消某应用的「不接管线程」（保留原模式，只改第三列）
+app_rule_thread_set() {
+  local _pkg=$1 _on=$2 _tmp="$APP_RULES_FILE.tmp"
+  [ -f "$APP_RULES_FILE" ] || : > "$APP_RULES_FILE"
+  awk -F'|' -v p="$_pkg" -v on="$_on" '
+    /^[[:space:]]*#/ || NF < 2 { print; next }
+    {
+      k = $1; gsub(/[ \t\r]/, "", k)
+      m = $2; gsub(/[ \t\r]/, "", m)
+      if (m != "normal" && m != "gaming" && m != "benchmark" && m != "powersave") m = "normal"
+      if (k == p) { print p "|" m (on == "1" ? "|nothread" : ""); seen = 1; next }
+      print
+    }
+    END { if (!seen) print p "|normal" (on == "1" ? "|nothread" : "") }
+  ' "$APP_RULES_FILE" > "$_tmp" && mv -f "$_tmp" "$APP_RULES_FILE"
 }
 
 # 规则文件写入辅助：删除一条规则
@@ -337,7 +380,7 @@ app_release_active() {
 }
 
 cmd_app() {
-  local _sub=${1:-} _pkg=${2:-} _mode=${3:-} _fg _active _ret _released _p _m _rest
+  local _sub=${1:-} _pkg=${2:-} _mode=${3:-} _fg _active _ret _released _p _m _nt _rest
   local _now _ts _age _n _l _ic
 
   case "$_sub" in
@@ -363,11 +406,16 @@ cmd_app() {
       fi
       if app_has_rules; then
         say "规则:"
-        while IFS='|' read -r _p _m _rest || [ -n "$_p" ]; do
+        while IFS='|' read -r _p _m _nt _rest || [ -n "$_p" ]; do
           _p=${_p#"${_p%%[![:space:]]*}"}; _p=${_p%"${_p##*[![:space:]]}"}
           _m=${_m#"${_m%%[![:space:]]*}"}; _m=${_m%"${_m##*[![:space:]]}"}
+          _nt=${_nt#"${_nt%%[![:space:]]*}"}; _nt=${_nt%"${_nt##*[![:space:]]}"}
           case "$_p" in ''|\#*) continue ;; esac
-          say "    $_p → ${_m:-?}"
+          if [ "$_nt" = "nothread" ]; then
+            say "    $_p → ${_m:-?}（不接管线程）"
+          else
+            say "    $_p → ${_m:-?}"
+          fi
         done < "$APP_RULES_FILE"
       else
         say "规则: 暂无（sched app scan 会自动给用户应用补普通模式，也可用 sched app set <包名> <模式>）"
@@ -433,6 +481,23 @@ cmd_app() {
         say "未扫描到用户层应用（pm list packages -3 为空）"
       fi
       return 0 ;;
+    nothread)
+      ensure_dirs || return 1
+      [ -n "$_pkg" ] || { err "用法: sched app nothread <包名> on|off"; return 2; }
+      case "$_pkg" in *[!A-Za-z0-9_.]*|.*) err "可疑包名: $_pkg"; return 2 ;; esac
+      case "$_mode" in on|1) _mode=1 ;; off|0) _mode=0 ;; *) err "用法: sched app nothread <包名> on|off"; return 2 ;; esac
+      app_rule_thread_set "$_pkg" "$_mode" || { err "写入规则失败: $APP_RULES_FILE"; return 1; }
+      if [ "$_mode" = "1" ]; then
+        say "已设为不接管线程: $_pkg（前台时释放内置线程绑定，交还系统默认调度）"
+      else
+        say "已恢复接管线程: $_pkg"
+      fi
+      rm -f "$STATE_APP_SKIP"
+      if app_auto_effective && [ "$(foreground_pkg)" = "$_pkg" ]; then
+        app_poll
+        say "当前前台正是该应用，已立即评估应用模式"
+      fi
+      return 0 ;;
     set|add)
       ensure_dirs || return 1
       [ -n "$_pkg" ] && [ -n "$_mode" ] || { err "用法: sched app set <包名> <normal|gaming|benchmark|powersave>"; return 2; }
@@ -454,7 +519,8 @@ cmd_app() {
       ensure_dirs || return 1
       [ -n "$_pkg" ] || { err "用法: sched app del <包名>"; return 2; }
       if [ -s "$STATE_APP_INSTALLED" ] && grep -qxF "$_pkg" "$STATE_APP_INSTALLED" 2>/dev/null; then
-        # 用户应用没有「不接管」：删除规则等同恢复默认普通模式
+        # 用户应用没有「不接管」：删除规则等同恢复默认普通模式（同时恢复接管线程）
+        app_rule_thread_set "$_pkg" 0
         app_rule_set "$_pkg" normal || { err "更新规则失败: $APP_RULES_FILE"; return 1; }
         say "已重置为普通模式: $_pkg"
       else
@@ -480,7 +546,7 @@ cmd_app() {
       [ -n "$_released" ] && say "已恢复到进入应用前的模式: $_released"
       return 0 ;;
     *)
-      err "未知 app 子命令: $_sub（可用: list | scan [--force] | set <包名> <模式> | del <包名> | clear | on | off | fg）"
+      err "未知 app 子命令: $_sub（可用: list | scan [--force] | set <包名> <模式> | nothread <包名> on|off | del <包名> | clear | on | off | fg）"
       return 2 ;;
   esac
 }
