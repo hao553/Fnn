@@ -41,6 +41,7 @@ run_daemon() {
   local _app_secs=${APP_POLL_INTERVAL:-4} _thread_cycle=0 _thread_force=0
 
   ensure_dirs || exit 1
+  load_platform   # 预热平台探测缓存（后续各命令/WebUI 不再重复逐文件匹配）
   # 升级迁移：已有应用扫描结果时，补齐默认普通规则并缓存应用名（之后每轮不再重复）
   app_post_scan
   THREAD_IN_DAEMON=1

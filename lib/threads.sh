@@ -2,14 +2,23 @@
 # 线程级亲和性（仅 profile 设置 THREAD_ENABLED=1 时生效，当前为 gaming）
 #
 # 两种模式（gaming.conf 的 THREAD_MODE）：
-#   auto  自动选核（默认，v1.2.1 通用共享池）：只针对当前前台 App 的 top-app 线程，采取
-#         “保守分层 + 通用角色规则 + 仅补漏动态采样”：
-#           规则命中线程优先按 threads.conf 固定绑定；
-#           MAIN（主线程/UnityMain/GameThread）与 RENDER（RenderThread 等）共享大核池 c3=[6,7]
-#           （不再独占 6/7，交给内核负载均衡），每角色最多 1 个；WORK/LOW/UNKNOWN 默认落小核；
-#           未命中规则的 UNKNOWN/WORK 线程：连续高占用均值达标，或连续短时尖峰（raw>=尖峰门槛），
-#           才升共享大核 c3（默认最多 1 个，Unity 游戏放宽到 2 个）；低负载回落 + 冷却。
-#           按引擎特征识别 Unity 游戏（UnityMain / UnityGfxDeviceW / FMOD / Job.Worker 等，不按包名）。
+#   auto  自动选核（默认，v1.2.2 两级分级）：只针对当前前台 App 的 top-app 线程，没有中核就两级：
+#           前台小核簇 vs 共享大核池 c3（SM4375 为 [6,7]，三集群平台为全部非小核大核）：
+#           1) 关键线程（MAIN/RENDER：主线程/UnityMain/MainThread/GameThread/RenderThread/GfxDevice/
+#              UnityGfxDeviceW 等）即时共享大核池，不参与观察审核；每角色最多 1 个；
+#           2) 小核簇分两组：前台 WORK（Worker/FMOD/Job.Worker/Choreograph/加载等）小核前 4 核 [0-3]；
+#              后台线程与 LOW（GC/Audio/AGC/binder/Bugly）小核后 2 核 [4-5] 低优，LOW 峰值高也不升大核；
+#           3) 未知线程（UNKNOWN，top-app）：先不钉小核，观察 2s（每 250ms 采样 ticks 与唤醒次数），
+#              峰值>=60% 或均值>=30% → 共享大核；否则小核 [0-3]；短命线程不处理；已分类不重审
+#              （comm 变化或线程重启才重审）；
+#           4) 短时尖峰补漏（WORK 与已分类 small 的 UNKNOWN）：500ms 短窗峰值>=60% 或唤醒>=20 次
+#              → 临时共享大核（默认 1 个，Unity 游戏 2 个；冷却 3~5s；连续低载 2 窗回落）；
+#           5) 按线程名特征识别 Unity 游戏（UnityMain/UnityGfxDeviceW/FMOD/Job.Worker/Choreograph），
+#              不按包名枚举。
+#           6) 编译窗口（手动触发，默认关）：sched compile on [秒] 或 WebUI 按钮开启（默认 300s，
+#              配置 THREAD_COMPILE_MAX_MS / EXIT_CORES / EXIT_WINDOWS）。窗口内 top-app 非 LOW 线程
+#              （WORK/未知）临时放开全核 [0-7]，MAIN/RENDER 仍共享大核池，LOW/后台仍小核 [4-5]，
+#              规则文件仍最优先；连续低载（<1 核×5 轮）或到点自动退出，目标切换/关闭/restore 清理。
 #   rules 固定规则：完全按线程规则文件绑核（v1.0.x 行为），目标为规则里的包。
 #
 # 规则文件（默认 profiles/threads.conf；用户可在 conf/threads.conf 覆盖）每行一条：
@@ -433,12 +442,12 @@ thread_rules_cycle() {
 #   rules|规则文件
 #   旧版 v1.0.x 直接存规则文件路径（按 rules 处理）
 thread_active_parse() {
-  local _v _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n
+  local _v _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n _o _p _q _r _s _t _u _x _y
   TH_ACTIVE_MODE=""
   TH_ACTIVE_RULES=""
   TH_ACTIVE_TOP=2
   TH_ACTIVE_PCT=5
-  TH_ACTIVE_CONFIRM=2
+  TH_ACTIVE_CONFIRM=1
   TH_ACTIVE_GUARD=1
   TH_ACTIVE_DYN_WIN=3
   TH_ACTIVE_DYN_WIN_PCT=25
@@ -448,13 +457,22 @@ thread_active_parse() {
   TH_ACTIVE_DYN_DOWN_WIN=2
   TH_ACTIVE_DYN_MAX=1
   TH_ACTIVE_SPIKE_PCT=60
-  TH_ACTIVE_SPIKE_WINDOWS=2
+  TH_ACTIVE_SPIKE_WINDOWS=1
+  TH_ACTIVE_SAMPLE_MS=500
+  TH_ACTIVE_OBS_MS=2000
+  TH_ACTIVE_OBS_SAMPLE_MS=250
+  TH_ACTIVE_OBS_PEAK_PCT=60
+  TH_ACTIVE_OBS_AVG_PCT=30
+  TH_ACTIVE_SPIKE_WAKE=20
+  TH_ACTIVE_COMPILE_MS=300000
+  TH_ACTIVE_COMPILE_EXIT_CORES=1
+  TH_ACTIVE_COMPILE_EXIT_WINDOWS=5
   [ -f "$STATE_THREAD_ACTIVE" ] || return 1
   _v=$(read_val "$STATE_THREAD_ACTIVE")
   [ -n "$_v" ] || return 1
   case "$_v" in
     auto\|*)
-      IFS='|' read -r _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n <<EOF
+      IFS='|' read -r _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n _o _p _q _r _s _t _u _x _y <<EOF
 $_v
 EOF
       TH_ACTIVE_MODE=auto
@@ -473,6 +491,15 @@ EOF
       case "$_l" in ''|*[!0-9]*) ;; *) TH_ACTIVE_DYN_MAX=$_l ;; esac
       case "$_m" in ''|*[!0-9]*) ;; *) TH_ACTIVE_SPIKE_PCT=$_m ;; esac
       case "$_n" in ''|*[!0-9]*) ;; *) TH_ACTIVE_SPIKE_WINDOWS=$_n ;; esac
+      case "$_o" in ''|*[!0-9]*) ;; *) TH_ACTIVE_SAMPLE_MS=$_o ;; esac
+      case "$_p" in ''|*[!0-9]*) ;; *) TH_ACTIVE_OBS_MS=$_p ;; esac
+      case "$_q" in ''|*[!0-9]*) ;; *) TH_ACTIVE_OBS_SAMPLE_MS=$_q ;; esac
+      case "$_r" in ''|*[!0-9]*) ;; *) TH_ACTIVE_OBS_PEAK_PCT=$_r ;; esac
+      case "$_s" in ''|*[!0-9]*) ;; *) TH_ACTIVE_OBS_AVG_PCT=$_s ;; esac
+      case "$_t" in ''|*[!0-9]*) ;; *) TH_ACTIVE_SPIKE_WAKE=$_t ;; esac
+      case "$_u" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_MS=$_u ;; esac
+      case "$_x" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_EXIT_CORES=$_x ;; esac
+      case "$_y" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_EXIT_WINDOWS=$_y ;; esac
       ;;
     rules\|*)
       TH_ACTIVE_MODE=rules
@@ -491,11 +518,14 @@ thread_active_write() {
   local _rules=${THREAD_ACTIVE_RULES:-}
   [ -n "$_rules" ] || _rules="-"
   if [ "${THREAD_ACTIVE_MODE:-rules}" = "auto" ]; then
-    printf 'auto|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$_rules" \
-      "${THREAD_ACTIVE_TOP:-2}" "${THREAD_ACTIVE_PCT:-5}" "${THREAD_ACTIVE_CONFIRM:-2}" "${THREAD_ACTIVE_GUARD:-1}" \
+    printf 'auto|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$_rules" \
+      "${THREAD_ACTIVE_TOP:-2}" "${THREAD_ACTIVE_PCT:-5}" "${THREAD_ACTIVE_CONFIRM:-1}" "${THREAD_ACTIVE_GUARD:-1}" \
       "${THREAD_ACTIVE_DYN_WIN:-3}" "${THREAD_ACTIVE_DYN_WIN_PCT:-25}" "${THREAD_ACTIVE_DYN_AVG_PCT:-35}" \
       "${THREAD_ACTIVE_MIGRATE:-3}" "${THREAD_ACTIVE_DYN_DOWN_PCT:-10}" "${THREAD_ACTIVE_DYN_DOWN_WIN:-2}" \
-      "${THREAD_ACTIVE_DYN_MAX:-1}" "${THREAD_ACTIVE_SPIKE_PCT:-60}" "${THREAD_ACTIVE_SPIKE_WINDOWS:-2}" > "$STATE_THREAD_ACTIVE.tmp"
+      "${THREAD_ACTIVE_DYN_MAX:-1}" "${THREAD_ACTIVE_SPIKE_PCT:-60}" "${THREAD_ACTIVE_SPIKE_WINDOWS:-1}" \
+      "${THREAD_ACTIVE_SAMPLE_MS:-500}" "${THREAD_ACTIVE_OBS_MS:-2000}" "${THREAD_ACTIVE_OBS_SAMPLE_MS:-250}" \
+      "${THREAD_ACTIVE_OBS_PEAK_PCT:-60}" "${THREAD_ACTIVE_OBS_AVG_PCT:-30}" "${THREAD_ACTIVE_SPIKE_WAKE:-20}" \
+      "${THREAD_ACTIVE_COMPILE_MAX_MS:-300000}" "${THREAD_ACTIVE_COMPILE_EXIT_CORES:-1}" "${THREAD_ACTIVE_COMPILE_EXIT_WINDOWS:-5}" > "$STATE_THREAD_ACTIVE.tmp"
   else
     printf 'rules|%s' "$_rules" > "$STATE_THREAD_ACTIVE.tmp"
   fi
@@ -515,6 +545,20 @@ thread_auto_prepare_masks() {
   THREAD_MASK_LITTLE=$(thread_cpus_to_mask "$CPUSET_LITTLE") || return 1
   [ -n "$THREAD_MASK_ALL" ] && [ -n "$THREAD_MASK_LITTLE" ] || return 1
   THREAD_MASK_LITTLE_DEC=$((0x$THREAD_MASK_LITTLE))
+  # 小核分两组：前台工作线程用前 4 个小核 [0-3]，后台/低优线程用其余小核 [4-5]（不足 5 个小核时退回全部小核）
+  local _lfg="" _lbg="" _lc=0
+  for _c in $CPUSET_LITTLE; do
+    _lc=$((_lc + 1))
+    if [ "$_lc" -le 4 ]; then
+      _lfg="${_lfg}${_lfg:+ }$_c"
+    else
+      _lbg="${_lbg}${_lbg:+ }$_c"
+    fi
+  done
+  [ -n "$_lfg" ] || _lfg=$CPUSET_LITTLE
+  [ -n "$_lbg" ] || _lbg=$_lfg
+  THREAD_MASK_LITTLE_FG=$(thread_cpus_to_mask "$_lfg") || return 1
+  THREAD_MASK_LITTLE_BG=$(thread_cpus_to_mask "$_lbg") || return 1
   TH_NCPU=0
   for _c in $CPUSET_LITTLE $CPUSET_BIG; do
     TH_NCPU=$((TH_NCPU + 1))
@@ -592,15 +636,6 @@ thread_read_cpu_total() {
   printf '%s' "$_total"
 }
 
-# 渲染相关线程：至少保留一个大核名额（防止全落小核造成 fence 超时 / 掉帧）
-thread_is_render() {
-  case "${1:-}" in
-    Render*|*RenderThread*|Gfx*|*GfxDevice*|UnityGfxDeviceW|Vulkan*|RHI*|GLThread*|*RHIThread*)
-      return 0 ;;
-  esac
-  return 1
-}
-
 # 取空格分隔列表的第 N 项（1 基）
 thread_list_nth() {
   local _list=$1 _n=$2 _i=0 _x
@@ -612,6 +647,158 @@ thread_list_nth() {
     fi
   done
   return 1
+}
+
+# 读取线程上下文切换次数（voluntary + nonvoluntary），失败返回 0
+thread_read_ctxt() { # $1=tid $2=pid
+  local _f="$SCHED_PROC/$2/task/$1/status" _line _v _tot=0
+  [ -r "$_f" ] || { printf '0'; return 0; }
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    case "$_line" in
+      voluntary_ctxt_switches:*|nonvoluntary_ctxt_switches:*)
+        _v=${_line#*:}
+        _v=${_v##*[!0-9]}
+        case "$_v" in ''|*[!0-9]*) ;; *) _tot=$((_tot + _v)) ;; esac
+        ;;
+    esac
+  done < "$_f"
+  printf '%s' "$_tot"
+}
+
+# 短窗采样（250~500ms）：读一组线程的 ticks 与上下文切换次数
+#   $1=tid 列表（空格分隔） $2=窗口毫秒
+#   结果：TH_SW_RAW_<tid>（窗口占单核百分比）、TH_SW_WAKE_<tid>（窗口内唤醒/切换次数）、
+#         TH_SW_GONE_<tid>=1（线程在窗口内退出）
+#   测试钩子：THREAD_TEST_SAMPLE="tid=raw,wake;tid=raw,wake" 时直接采用（不 sleep、不读 /proc）
+thread_sample_window() {
+  local _tids=$1 _ms=$2 _tid _pid _t0 _t1 _c0 _c1 _tot0 _tot1 _dtot _raw _wake _item _val _secs _frac
+  for _tid in $_tids; do
+    eval "TH_SW_RAW_${_tid}=0; TH_SW_WAKE_${_tid}=0; TH_SW_GONE_${_tid}=0"
+  done
+  [ -n "$_tids" ] || return 0
+  if [ -n "${THREAD_TEST_SAMPLE:-}" ]; then
+    for _tid in $_tids; do
+      for _item in $(printf '%s' "$THREAD_TEST_SAMPLE" | tr ';' ' '); do
+        case "$_item" in
+          "${_tid}="*)
+            _val=${_item#*=}
+            _raw=${_val%%,*}
+            _wake=${_val#*,}
+            [ "$_wake" = "$_val" ] && _wake=0
+            case "$_raw" in ''|*[!0-9]*) _raw=0 ;; esac
+            case "$_wake" in ''|*[!0-9]*) _wake=0 ;; esac
+            eval "TH_SW_RAW_${_tid}=\"$_raw\"; TH_SW_WAKE_${_tid}=\"$_wake\""
+            ;;
+        esac
+      done
+    done
+    return 0
+  fi
+  case "$_ms" in ''|*[!0-9]*) _ms=500 ;; esac
+  [ "$_ms" -ge 10 ] || _ms=10
+  _tot0=$(thread_read_cpu_total 2>/dev/null) || _tot0=0
+  for _tid in $_tids; do
+    eval "_pid=\${TH_CUR_PID_${_tid}:-}"
+    _t0=$(thread_read_ticks "$SCHED_PROC/$_pid/task/$_tid/stat" 2>/dev/null) || _t0=""
+    eval "TH_SW_T0_${_tid}=\"$_t0\""
+    eval "TH_SW_C0_${_tid}=\"$(thread_read_ctxt "$_tid" "$_pid")\""
+  done
+  _secs=$((_ms / 1000)); _frac=$((_ms % 1000))
+  sleep "$(printf '%d.%03d' "$_secs" "$_frac")" 2>/dev/null || sleep 1
+  _tot1=$(thread_read_cpu_total 2>/dev/null) || _tot1=0
+  if [ "$_tot0" -gt 0 ] 2>/dev/null && [ "$_tot1" -gt "$_tot0" ] 2>/dev/null; then
+    _dtot=$((_tot1 - _tot0))
+  else
+    # fallback：按 USER_HZ=100 与探测到的 CPU 数折算窗口 tick
+    _dtot=$(( _ms * TH_NCPU / 10 ))
+  fi
+  [ "$_dtot" -gt 0 ] || _dtot=1
+  for _tid in $_tids; do
+    eval "_pid=\${TH_CUR_PID_${_tid}:-}"
+    eval "_t0=\${TH_SW_T0_${_tid}:-}; _c0=\${TH_SW_C0_${_tid}:-0}"
+    _t1=$(thread_read_ticks "$SCHED_PROC/$_pid/task/$_tid/stat" 2>/dev/null) || _t1=""
+    case "$_c0" in ''|*[!0-9]*) _c0=0 ;; esac
+    if [ -z "$_t1" ]; then
+      eval "TH_SW_GONE_${_tid}=1"
+      continue
+    fi
+    _c1=$(thread_read_ctxt "$_tid" "$_pid")
+    case "$_c1" in ''|*[!0-9]*) _c1=$_c0 ;; esac
+    _raw=0
+    case "$_t0" in
+      ''|*[!0-9]*) ;;
+      *)
+        [ "$_t1" -gt "$_t0" ] && _raw=$(( (_t1 - _t0) * 100 * TH_NCPU / _dtot ))
+        [ "$_raw" -gt 100 ] && _raw=100
+        ;;
+    esac
+    _wake=$((_c1 - _c0)); [ "$_wake" -ge 0 ] || _wake=0
+    eval "TH_SW_RAW_${_tid}=\"$_raw\"; TH_SW_WAKE_${_tid}=\"$_wake\""
+  done
+  return 0
+}
+
+# 观察未分类 UNKNOWN 线程：$1=tid 列表。窗口 = TH_ACTIVE_OBS_MS（默认 2s），
+#   每 TH_ACTIVE_OBS_SAMPLE_MS（默认 250ms）采一次 ticks 与唤醒，记录峰值/均值；
+#   结果放 TH_OBS_RESULT_<tid>（big/small/gone）、TH_OBS_PEAK_/AVG_/WMAX_<tid>。
+#   观察期间不写 affinity（线程不受干扰）；短命退出记 gone 不处理。
+thread_observe_unknown() {
+  local _tids=$1 _tid _i _n _live _pid _raw _wake _peak _sum _cnt _wm _obs_ms _obs_step _avg
+  _obs_ms=${TH_ACTIVE_OBS_MS:-2000}
+  _obs_step=${TH_ACTIVE_OBS_SAMPLE_MS:-250}
+  case "$_obs_step" in ''|*[!0-9]*) _obs_step=250 ;; esac
+  [ "$_obs_step" -ge 10 ] || _obs_step=250
+  case "$_obs_ms" in ''|*[!0-9]*) _obs_ms=2000 ;; esac
+  _n=$((_obs_ms / _obs_step))
+  [ "$_n" -ge 1 ] || _n=1
+  [ "$_n" -le 60 ] || _n=60
+  for _tid in $_tids; do
+    eval "TH_OBS_PEAK_${_tid}=0; TH_OBS_SUM_${_tid}=0; TH_OBS_N_${_tid}=0; TH_OBS_WMAX_${_tid}=0; TH_OBS_GONE_${_tid}=0; TH_OBS_RESULT_${_tid}=gone"
+  done
+  _i=0
+  while [ "$_i" -lt "$_n" ]; do
+    _i=$((_i + 1))
+    _live=""
+    for _tid in $_tids; do
+      eval "_pid=\${TH_CUR_PID_${_tid}:-}"
+      eval "_gone=\${TH_OBS_GONE_${_tid}:-0}"
+      [ "$_gone" = "0" ] || continue
+      if [ ! -r "$SCHED_PROC/$_pid/task/$_tid/stat" ]; then
+        eval "TH_OBS_GONE_${_tid}=1"
+        continue
+      fi
+      _live="${_live}${_live:+ }$_tid"
+    done
+    [ -n "$_live" ] || break
+    thread_sample_window "$_live" "$_obs_step"
+    for _tid in $_live; do
+      eval "_raw=\${TH_SW_RAW_${_tid}:-0}; _wake=\${TH_SW_WAKE_${_tid}:-0}; _gone=\${TH_SW_GONE_${_tid}:-0}"
+      if [ "$_gone" = "1" ]; then
+        eval "TH_OBS_GONE_${_tid}=1"
+        continue
+      fi
+      eval "_peak=\${TH_OBS_PEAK_${_tid}:-0}; _sum=\${TH_OBS_SUM_${_tid}:-0}; _cnt=\${TH_OBS_N_${_tid}:-0}; _wm=\${TH_OBS_WMAX_${_tid}:-0}"
+      [ "$_raw" -gt "$_peak" ] && _peak=$_raw
+      [ "$_wake" -gt "$_wm" ] && _wm=$_wake
+      _sum=$((_sum + _raw)); _cnt=$((_cnt + 1))
+      eval "TH_OBS_PEAK_${_tid}=$_peak; TH_OBS_SUM_${_tid}=$_sum; TH_OBS_N_${_tid}=$_cnt; TH_OBS_WMAX_${_tid}=$_wm"
+    done
+    [ -n "${THREAD_TEST_SAMPLE:-}" ] && break
+  done
+  for _tid in $_tids; do
+    eval "_gone=\${TH_OBS_GONE_${_tid}:-0}; _peak=\${TH_OBS_PEAK_${_tid}:-0}; _sum=\${TH_OBS_SUM_${_tid}:-0}; _cnt=\${TH_OBS_N_${_tid}:-0}; _wm=\${TH_OBS_WMAX_${_tid}:-0}"
+    if [ "$_gone" = "1" ] || [ "$_cnt" -le 0 ]; then
+      eval "TH_OBS_RESULT_${_tid}=\"gone\""
+      continue
+    fi
+    _avg=$((_sum / _cnt))
+    eval "TH_OBS_AVG_${_tid}=$_avg; TH_OBS_WMAX_${_tid}=$_wm"
+    if [ "$_peak" -ge "${TH_ACTIVE_OBS_PEAK_PCT:-60}" ] || [ "$_avg" -ge "${TH_ACTIVE_OBS_AVG_PCT:-30}" ]; then
+      eval "TH_OBS_RESULT_${_tid}=\"big\""
+    else
+      eval "TH_OBS_RESULT_${_tid}=\"small\""
+    fi
+  done
 }
 
 # 引擎特征识别（不按包名枚举）：Unity 游戏进程会出现的线程名特征
@@ -642,13 +829,13 @@ thread_detect_unity_pids() {
 #   LOW: GC/音频/反作弊/系统线程（只落小核：不 kill / 不改 nice / 不迁 cgroup）
 thread_role() {
   case "${1:-}" in
-    MAIN_THREAD|*UnityMain*|GameThread|*GameThread*)
+    MAIN_THREAD|*MainThread*|*UnityMain*|GameThread|*GameThread*)
       TH_ROLE=MAIN ;;
-    Render*|*RenderThread*|RHI*|*RHIThread*|UnityGfxDeviceW|GLThread*|Vulkan*|Gfx*|*GfxDevice*)
+    Render*|*RenderThread*|RHI*|*RHIThread*|*UnityGfxDeviceW*|GLThread*|Vulkan*|Gfx*|*GfxDevice*)
       TH_ROLE=RENDER ;;
-    *Worker*|*Pool*|*Job.Worker*|*TaskGraph*|*Loading*|*Async*|*Download*|IO*|*IOThread*)
+    *Worker*|*Pool*|*Job.Worker*|*TaskGraph*|*Loading*|Loader*|*Async*|*Download*|IO*|*IOThread*|*FMOD*|*Choreograph*)
       TH_ROLE=WORK ;;
-    HeapTaskDaemon|*HeapTaskDaemon*|*"Jit thread pool"*|*Finalizer*|*ReferenceQueue*|\
+    HeapTaskDaemon|*HeapTaskDaemon*|*"Jit thread pool"*|*"GC Thread"*|*Finalizer*|*ReferenceQueue*|\
     AudioTrack*|*AudioTrack*|FastMixer*|AudioOut*|AAudio*|AGC*|binder*|*binder*|Bugly*|*Bugly*)
       TH_ROLE=LOW ;;
     *)
@@ -679,27 +866,6 @@ thread_tid_topapp() { # $1=tid $2=pid
     esac
   fi
   return 0
-}
-
-# 从空格分隔列表删除一项
-thread_list_remove() {
-  local _item=$1 _x _out=""
-  for _x in $2; do
-    [ "$_x" = "$_item" ] || _out="${_out}${_out:+ }$_x"
-  done
-  printf '%s' "$_out"
-}
-
-# 优先取期望大核，不在空闲列表则取空闲列表第一颗；无空闲返回 1
-thread_alloc_core() {
-  local _want=$1 _x
-  for _x in $2; do
-    [ "$_x" = "$_want" ] && { printf '%s' "$_want"; return 0; }
-  done
-  for _x in $2; do
-    printf '%s' "$_x"; return 0
-  done
-  return 1
 }
 
 # 线程调度轻量互斥锁（独立于全局 LOCK_DIR，避免与 apply_mode 的锁重入冲突）
@@ -738,17 +904,43 @@ thread_release_all() {
   return 0
 }
 
+# 线程掩码是否为纯大核（不含任何小核）
+thread_mask_is_big() {
+  local _m=$1
+  case "$_m" in ''|*[!0-9a-fA-F]*) return 1 ;; esac
+  [ $((0x$_m)) -ne 0 ] || return 1
+  [ $((0x$_m & THREAD_MASK_LITTLE_DEC)) -eq 0 ] && return 0
+  return 1
+}
+
+# 解析手动编译窗口状态 STATE_THREAD_COMPILE：pkg|start|until|lowcnt
+thread_compile_parse() {
+  local _p _s _u _l
+  TH_CP_PKG=""; TH_CP_START=0; TH_CP_UNTIL=0; TH_CP_LOW=0
+  [ -s "$STATE_THREAD_COMPILE" ] || return 1
+  IFS='|' read -r _p _s _u _l < "$STATE_THREAD_COMPILE" || :
+  [ -n "$_p" ] || return 1
+  case "$_s" in ''|*[!0-9]*) _s=0 ;; esac
+  case "$_u" in ''|*[!0-9]*) _u=0 ;; esac
+  case "$_l" in ''|*[!0-9]*) _l=0 ;; esac
+  [ "$_u" -gt 0 ] || return 1
+  TH_CP_PKG=$_p; TH_CP_START=$_s; TH_CP_UNTIL=$_u; TH_CP_LOW=$_l
+  return 0
+}
+
 thread_auto_cycle() {
   local _force=${1:-0} _pid _pkg _td _tid _comm _ticks _i _raw _ct
   local _target="" _prev_total=0 _prev_target="" _prev_ts=0 _cur_total=0 _now=0 _dtotal=0
-  local _tchanged=0 _confirmed=0 _fail=0
-  local _tmp_applied="$STATE_THREAD_APPLIED.tmp" _tmp_sample="$STATE_THREAD_SAMPLE.tmp"
+  local _tchanged=0 _fail=0
+  local _tmp_applied="$STATE_THREAD_APPLIED.tmp" _tmp_sample="$STATE_THREAD_SAMPLE.tmp" _tmp_obs="$STATE_THREAD_OBS.tmp"
   local _seen="" _live=0 _had_old=0
   local _reserved="" _free="" _c="" _m="" _w=""
   local _cur_main="" _cur_main_s=-1 _cur_render="" _cur_render_s=-1
-  local _keep_dyn="" _cand_dyn="" _cand_avg=-1 _dyn_tid=""
-  local _role _cg _up _usum _dn _lchg _pcomm _avg _app _rm _sm _rest _prev_ticks _prev_sm _newbig _oldbig
-  local _dwin _dwp _dap _ddp _ddw _dmig _dmax _spk_pct _spk_win _spk _keep_list _keep_n _cand_ids _slots _best _best_s _score _cand _new _s
+  local _role _cg _pcomm _app _rm _rest _prev_ticks _prev_sm _newbig _oldbig
+  local _ddp _ddw _dmig _dmax _spk_pct _spk_win _spk_wake _spk _peak _wake _gone
+  local _keep_list _keep_n _cand_ids _slots _best _best_s _score _cand _new _s
+  local _obs_list _spike_list _or _ov _oc _defw _ms _avg
+  local _compile_on=0 _cpkg="" _cstart=0 _cuntil=0 _clow=0 _csum=0 _cexit_cores=1 _cexit_win=5
 
   ensure_dirs || return 1
   [ -f "$STATE_THREAD_ACTIVE" ] || return 1
@@ -760,13 +952,15 @@ thread_auto_cycle() {
   # 按应用「不接管线程」：该应用在前台时释放全部绑定，线程交还系统默认调度，不写 affinity
   if [ -n "$_target" ] && type app_thread_is_nothread >/dev/null 2>&1 && app_thread_is_nothread "$_target"; then
     thread_release_all
-    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp"
+    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
+          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
     return 0
   fi
 
   if [ -z "$_target" ] || [ -z "$TH_PIDS" ]; then
     thread_release_all
-    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" "$STATE_THREAD_PENDING.tmp"
+    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
+          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
     return 0
   fi
 
@@ -797,7 +991,8 @@ thread_auto_cycle() {
   done
   if [ -z "$TH_CUR_TIDS" ]; then
     thread_release_all
-    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp"
+    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
+          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp"
     return 0
   fi
 
@@ -812,9 +1007,12 @@ thread_auto_cycle() {
     eval "TH_PREV_TICKS_${_tid}=\"\"; TH_PREV_SMOOTH_${_tid}=0; TH_PREV_COMM_${_tid}=\"\""
     eval "TH_PREV_UP_${_tid}=0; TH_PREV_USUM_${_tid}=0; TH_PREV_DN_${_tid}=0; TH_PREV_LCHG_${_tid}=0; TH_PREV_SPK_${_tid}=0"
     eval "TH_APP_${_tid}=\"\"; TH_APPCOMM_${_tid}=\"\""
+    eval "TH_OBSV_${_tid}=\"\"; TH_OBSCOMM_${_tid}=\"\"; TH_PEAK_${_tid}=0; TH_WAKE_${_tid}=0; TH_SWGONE_${_tid}=0"
+    eval "TH_WANT_${_tid}=\"\"; TH_RULEMASK_${_tid}=\"\"; TH_ROLE_${_tid}=\"\""
+    eval "TH_DYN_UP_${_tid}=0; TH_DYN_USUM_${_tid}=0; TH_DYN_DN_${_tid}=0; TH_LCHG_${_tid}=0; TH_DYN_SPK_${_tid}=0; TH_TEMP_${_tid}=0"
   done
 
-  # 2) 读上一轮采样（首行 total|target|ts；随后 tid|ticks|smooth|comm|role|up|usum|dn|lchg）
+  # 2) 读上一轮采样（首行 total|target|ts；随后 tid|ticks|smooth|comm|role|up|usum|dn|lchg|spk）
   TH_PREV_TIDS=""
   if [ -s "$STATE_THREAD_SAMPLE" ]; then
     {
@@ -840,10 +1038,11 @@ thread_auto_cycle() {
     TH_PREV_TIDS=""
     _prev_total=0
     _prev_ts=0
-    # 目标切换：上一目标的窗口计数 / 平滑全部作废
+    rm -f "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp"
+    rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
     for _tid in $TH_CUR_TIDS; do
       eval "TH_PREV_TICKS_${_tid}=\"\"; TH_PREV_SMOOTH_${_tid}=0; TH_PREV_COMM_${_tid}=\"\""
-      eval "TH_PREV_UP_${_tid}=0; TH_PREV_USUM_${_tid}=0; TH_PREV_DN_${_tid}=0; TH_PREV_LCHG_${_tid}=0"
+      eval "TH_PREV_UP_${_tid}=0; TH_PREV_USUM_${_tid}=0; TH_PREV_DN_${_tid}=0; TH_PREV_LCHG_${_tid}=0; TH_PREV_SPK_${_tid}=0"
     done
   fi
 
@@ -857,7 +1056,22 @@ thread_auto_cycle() {
     _dtotal=$(((_now - _prev_ts) * 100 * TH_NCPU))
   fi
 
-  # 3) 计算占用：raw=单轮窗口占单核百分比；smooth=(2*旧+3*新)/5
+  # 2.5) 手动编译窗口状态：目标一致且在有效期内才生效；目标变化/到点即清理
+  _compile_on=0
+  if thread_compile_parse; then
+    if [ "$TH_CP_PKG" != "$_target" ]; then
+      rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+      log "THREAD 编译窗口结束：目标变化（$TH_CP_PKG → ${_target:-无}）"
+    elif [ "$_now" -ge "$TH_CP_UNTIL" ]; then
+      rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+      log "THREAD 编译窗口结束：已到时间上限"
+    elif [ "$_now" -ge "$TH_CP_START" ]; then
+      _compile_on=1
+      _cpkg=$TH_CP_PKG; _cstart=$TH_CP_START; _cuntil=$TH_CP_UNTIL; _clow=$TH_CP_LOW
+    fi
+  fi
+
+  # 3) 计算占用：raw=单轮窗口占单核百分比；smooth=(2*旧+3*新)/5（仅展示与关键角色选择用）
   for _tid in $TH_CUR_TIDS; do
     _i=0; _raw=0
     if [ "$_tchanged" = "0" ]; then
@@ -883,7 +1097,7 @@ thread_auto_cycle() {
     eval "TH_RAW_${_tid}=\"$_raw\""
   done
 
-  # 4) 已绑定记录（角色保留与动态迟滞需要读取，必须在分配前加载）
+  # 4) 已绑定记录
   TH_APP_TIDS=""
   if [ -s "$STATE_THREAD_APPLIED" ]; then
     while IFS='|' read -r _tid _i _comm || [ -n "$_tid" ]; do
@@ -895,7 +1109,23 @@ thread_auto_cycle() {
     _had_old=1
   fi
 
-  # 5) 规则 / 角色 / 默认期望掩码（默认小核）
+  # 4.5) 读取已分类的 UNKNOWN 观察结果（comm 变化或 tid 重启则失效、重新观察）
+  if [ -s "$STATE_THREAD_OBS" ]; then
+    while IFS='|' read -r _tid _oc _or || [ -n "$_tid" ]; do
+      case "$_tid" in ''|*[!0-9]*) continue ;; esac
+      case " $TH_CUR_TIDS " in *" $_tid "*) ;; *) continue ;; esac
+      eval "_comm=\${TH_CUR_COMM_${_tid}}"
+      [ "$_oc" = "$_comm" ] || continue
+      eval "_prev_ticks=\${TH_PREV_TICKS_${_tid}:-}; _ct=\${TH_CUR_TICKS_${_tid}:-0}"
+      case "$_prev_ticks" in ''|*[!0-9]*) _prev_ticks="" ;; esac
+      if [ -n "$_prev_ticks" ] && [ "$_ct" -lt "$_prev_ticks" ]; then continue; fi
+      case "$_or" in
+        big|small) eval "TH_OBSV_${_tid}=\"$_or\"; TH_OBSCOMM_${_tid}=\"$_oc\"" ;;
+      esac
+    done < "$STATE_THREAD_OBS"
+  fi
+
+  # 5) 规则 / 角色 / 默认小核掩码
   for _tid in $TH_CUR_TIDS; do
     eval "_pkg=\${TH_CUR_PKG_${_tid}}; _comm=\${TH_CUR_COMM_${_tid}}"
     _m=""
@@ -907,11 +1137,49 @@ thread_auto_cycle() {
     eval "_pid=\${TH_CUR_PID_${_tid}:-}"
     [ -n "$_pid" ] && [ "$_tid" = "$_pid" ] && TH_ROLE=MAIN
     eval "TH_ROLE_${_tid}=\"$TH_ROLE\""
-    eval "TH_WANT_${_tid}=\"$THREAD_MASK_LITTLE\""
-    eval "TH_DYN_UP_${_tid}=0; TH_DYN_USUM_${_tid}=0; TH_DYN_DN_${_tid}=0; TH_LCHG_${_tid}=0"
+    eval "_cg=\${TH_CG_${_tid}:-1}"
+    _defw=$THREAD_MASK_LITTLE_FG
+    [ "$_cg" = "0" ] || _defw=$THREAD_MASK_LITTLE_BG
+    [ "$TH_ROLE" = "LOW" ] && _defw=$THREAD_MASK_LITTLE_BG
+    eval "TH_WANT_${_tid}=\"$_defw\""
   done
 
-  # 6) 规则已独占的大核保留；剩余大核按 TH_BIG_ORDER（最高 → 次高）
+  # 5.5) 编译窗口低载统计与自动退出（窗口开启后前 5s 为宽限，不判低载）
+  if [ "$_compile_on" = "1" ]; then
+    _cexit_cores=${TH_ACTIVE_COMPILE_EXIT_CORES:-1}
+    case "$_cexit_cores" in ''|*[!0-9]*) _cexit_cores=1 ;; esac
+    [ "$_cexit_cores" -ge 1 ] || _cexit_cores=1
+    [ "$_cexit_cores" -le 8 ] || _cexit_cores=8
+    _cexit_win=${TH_ACTIVE_COMPILE_EXIT_WINDOWS:-5}
+    case "$_cexit_win" in ''|*[!0-9]*) _cexit_win=5 ;; esac
+    [ "$_cexit_win" -ge 1 ] || _cexit_win=5
+    [ "$_cexit_win" -le 60 ] || _cexit_win=60
+    if [ "$_now" -ge $((_cstart + 5)) ]; then
+      _csum=0
+      for _tid in $TH_CUR_TIDS; do
+        eval "_cg=\${TH_CG_${_tid}:-1}; _role=\${TH_ROLE_${_tid}}; _raw=\${TH_RAW_${_tid}:-0}"
+        [ "$_cg" = "0" ] || continue
+        [ "$_role" = "LOW" ] && continue
+        case "$_raw" in ''|*[!0-9]*) _raw=0 ;; esac
+        _csum=$((_csum + _raw))
+      done
+      if [ "$_csum" -lt $((_cexit_cores * 100)) ]; then
+        _clow=$((_clow + 1))
+      else
+        _clow=0
+      fi
+      if [ "$_clow" -ge "$_cexit_win" ]; then
+        rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+        log "THREAD 编译窗口结束：连续 ${_cexit_win} 轮低载（<${_cexit_cores} 核）"
+        _compile_on=0
+      else
+        printf '%s|%s|%s|%s\n' "$_cpkg" "$_cstart" "$_cuntil" "$_clow" > "$STATE_THREAD_COMPILE.tmp" 2>/dev/null && \
+          mv -f "$STATE_THREAD_COMPILE.tmp" "$STATE_THREAD_COMPILE"
+      fi
+    fi
+  fi
+
+  # 6) 规则已独占的大核保留
   _reserved=""
   if [ "${TH_RULE_COUNT:-0}" -gt 0 ]; then
     for _tid in $TH_CUR_TIDS; do
@@ -929,24 +1197,66 @@ thread_auto_cycle() {
       fi
     done
   fi
-  _free=""
-  for _c in $TH_BIG_ORDER; do
-    case " $_reserved " in *" $_c "*) ;; *) _free="${_free}${_free:+ }$_c" ;; esac
-  done
 
-  # 7) 高角色（仅未命中规则且 cgroup=top-app）：MAIN / RENDER 共享大核池 c3=[6,7]，
-  #    不再各自独占单核 6/7（交给内核负载均衡）；每角色最多 1 个，防止其它线程污染大核
+  # 6.5) 未知线程观察（top-app、未命中规则、无分类结果）：观察期 2s / 250ms 子采样
+  #      编译窗口内跳过观察与短窗采样，未知 worker 直接放开全核参与编译
+  if [ "$_compile_on" = "0" ]; then
+  _obs_list=""
+  for _tid in $TH_CUR_TIDS; do
+    eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _cg=\${TH_CG_${_tid}:-1}; _ov=\${TH_OBSV_${_tid}:-}"
+    [ -z "$_rm" ] && [ "$_role" = "UNKNOWN" ] && [ "$_cg" = "0" ] && [ -z "$_ov" ] || continue
+    _obs_list="${_obs_list}${_obs_list:+ }$_tid"
+  done
+  if [ -n "$_obs_list" ]; then
+    thread_observe_unknown "$_obs_list"
+    for _tid in $_obs_list; do
+      eval "_or=\${TH_OBS_RESULT_${_tid}:-gone}; _comm=\${TH_CUR_COMM_${_tid}}"
+      case "$_or" in
+        big|small)
+          eval "TH_OBSV_${_tid}=\"$_or\"; TH_OBSCOMM_${_tid}=\"$_comm\""
+          eval "_peak=\${TH_OBS_PEAK_${_tid}:-0}; _avg=\${TH_OBS_AVG_${_tid}:-0}; _wake=\${TH_OBS_WMAX_${_tid}:-0}"
+          log "THREAD 观察分类 tid=$_tid comm=$_comm peak=${_peak}% avg=${_avg}% wake=${_wake} → $_or"
+          ;;
+      esac
+    done
+  fi
+  for _tid in $TH_CUR_TIDS; do
+    eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _ov=\${TH_OBSV_${_tid}:-}; _cg=\${TH_CG_${_tid}:-1}"
+    if [ -z "$_rm" ] && [ "$_role" = "UNKNOWN" ] && [ "$_ov" = "big" ] && [ "$_cg" = "0" ]; then
+      eval "TH_WANT_${_tid}=\"$THREAD_MASK_BIG\""
+    fi
+  done
+  fi
+
+  # 6.6) 短窗采样：WORK 与已分类 small 的 UNKNOWN（top-app、未命中规则）
+  if [ "$_compile_on" = "0" ]; then
+  _spike_list=""
+  for _tid in $TH_CUR_TIDS; do
+    eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _cg=\${TH_CG_${_tid}:-1}; _ov=\${TH_OBSV_${_tid}:-}"
+    [ -z "$_rm" ] && [ "$_cg" = "0" ] || continue
+    if [ "$_role" = "WORK" ] || { [ "$_role" = "UNKNOWN" ] && [ "$_ov" = "small" ]; }; then
+      _spike_list="${_spike_list}${_spike_list:+ }$_tid"
+    fi
+  done
+  if [ -n "$_spike_list" ]; then
+    _ms=${TH_ACTIVE_SAMPLE_MS:-500}
+    case "$_ms" in ''|*[!0-9]*) _ms=500 ;; esac
+    thread_sample_window "$_spike_list" "$_ms"
+    for _tid in $_spike_list; do
+      eval "_raw=\${TH_SW_RAW_${_tid}:-0}; _wake=\${TH_SW_WAKE_${_tid}:-0}; _gone=\${TH_SW_GONE_${_tid}:-0}"
+      eval "TH_PEAK_${_tid}=\"$_raw\"; TH_WAKE_${_tid}=\"$_wake\"; TH_SWGONE_${_tid}=\"$_gone\""
+    done
+  fi
+  fi
+
+  # 7) 关键线程：MAIN / RENDER 即时共享大核池 c3（不参与观察审核）；每角色最多 1 个
   _cur_main="" _cur_main_s=-1
   for _tid in $TH_CUR_TIDS; do
     eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _sm=\${TH_SMOOTH_${_tid}:-0}; _app=\${TH_APP_${_tid}:-}; _cg=\${TH_CG_${_tid}:-1}"
     [ -z "$_rm" ] && [ "$_role" = "MAIN" ] && [ "$_cg" = "0" ] || continue
-    case "$_app" in
-      ''|*[!0-9a-fA-F]*) ;;
-      *)
-        if [ "$_app" = "$THREAD_MASK_BIG" ] || { [ "$_app" != "$THREAD_MASK_LITTLE" ] && [ $((0x$_app)) -ne 0 ] && [ $((0x$_app & THREAD_MASK_LITTLE_DEC)) -eq 0 ]; }; then
-          _cur_main=$_tid; break
-        fi ;;
-    esac
+    if thread_mask_is_big "$_app"; then
+      _cur_main=$_tid; break
+    fi
     if [ "$_sm" -gt "$_cur_main_s" ] || { [ "$_sm" -eq "$_cur_main_s" ] && { [ -z "$_cur_main" ] || [ "$_tid" -lt "$_cur_main" ]; }; }; then
       _cur_main=$_tid; _cur_main_s=$_sm
     fi
@@ -960,13 +1270,9 @@ thread_auto_cycle() {
     for _tid in $TH_CUR_TIDS; do
       eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _sm=\${TH_SMOOTH_${_tid}:-0}; _app=\${TH_APP_${_tid}:-}; _cg=\${TH_CG_${_tid}:-1}"
       [ -z "$_rm" ] && [ "$_role" = "RENDER" ] && [ "$_cg" = "0" ] || continue
-      case "$_app" in
-        ''|*[!0-9a-fA-F]*) ;;
-        *)
-          if [ "$_app" = "$THREAD_MASK_BIG" ] || { [ "$_app" != "$THREAD_MASK_LITTLE" ] && [ $((0x$_app)) -ne 0 ] && [ $((0x$_app & THREAD_MASK_LITTLE_DEC)) -eq 0 ]; }; then
-            _cur_render=$_tid; break
-          fi ;;
-      esac
+      if thread_mask_is_big "$_app"; then
+        _cur_render=$_tid; break
+      fi
       if [ "$_sm" -gt "$_cur_render_s" ] || { [ "$_sm" -eq "$_cur_render_s" ] && { [ -z "$_cur_render" ] || [ "$_tid" -lt "$_cur_render" ]; }; }; then
         _cur_render=$_tid; _cur_render_s=$_sm
       fi
@@ -976,67 +1282,64 @@ thread_auto_cycle() {
     fi
   fi
 
-  # 8) 动态补漏：未命中规则 + 角色 UNKNOWN/WORK + cgroup=top-app
-  #    常规：连续 DYN_WIN 窗 raw>=WIN_PCT 且均值>=AVG_PCT 才升共享大核 c3；
-  #    尖峰：连续 SPIKE_WIN 窗 raw>=SPIKE_PCT 也可临时升 c3（WORK 只走尖峰路径，UNKNOWN 两者均可）；
-  #    已升者低负载连续 DOWN_WIN 窗且冷却到期才收回；最多 DYN_MAX 个（Unity 游戏共享池放宽到 2）
-  _dwin=${TH_ACTIVE_DYN_WIN:-3}
-  _dwp=${TH_ACTIVE_DYN_WIN_PCT:-25}
-  _dap=${TH_ACTIVE_DYN_AVG_PCT:-35}
+  # 8) 短时尖峰补漏：WORK 与已分类 small 的 UNKNOWN（top-app、未命中规则）
+  #    短窗峰值 >= SPIKE_PCT 或唤醒 >= SPIKE_WAKE → 连续 SPIKE_WIN 窗后临时进共享大核（默认 1 窗即生效）；
+  #    已临时升的线程低载连续 DOWN_WIN 窗且冷却到期才回落；名额 DYN_MAX（Unity 游戏放宽到 2）
+  if [ "$_compile_on" = "0" ]; then
   _ddp=${TH_ACTIVE_DYN_DOWN_PCT:-10}
   _ddw=${TH_ACTIVE_DYN_DOWN_WIN:-2}
   _dmig=${TH_ACTIVE_MIGRATE:-3}
   _dmax=${TH_ACTIVE_DYN_MAX:-1}
   _spk_pct=${TH_ACTIVE_SPIKE_PCT:-60}
-  _spk_win=${TH_ACTIVE_SPIKE_WINDOWS:-2}
+  _spk_win=${TH_ACTIVE_SPIKE_WINDOWS:-1}
+  _spk_wake=${TH_ACTIVE_SPIKE_WAKE:-20}
   [ "$_dmax" -ge 1 ] || _dmax=1
   [ "$_dmax" -le 2 ] || _dmax=2
   if [ "${TH_UNITY_MODE:-0}" = "1" ] && [ "$_dmax" -lt 2 ]; then _dmax=2; fi
+  [ "$_spk_win" -ge 1 ] || _spk_win=1
   _keep_list="" _keep_n=0 _cand_ids=" "
   for _tid in $TH_CUR_TIDS; do
-    eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _raw=\${TH_RAW_${_tid}:-0}; _comm=\${TH_CUR_COMM_${_tid}}; _app=\${TH_APP_${_tid}:-}; _cg=\${TH_CG_${_tid}:-1}"
-    [ -z "$_rm" ] && { [ "$_role" = "UNKNOWN" ] || [ "$_role" = "WORK" ]; } && [ "$_cg" = "0" ] || continue
-    case "$_raw" in ''|*[!0-9]*) _raw=0 ;; esac
-    eval "_up=\${TH_PREV_UP_${_tid}:-0}; _usum=\${TH_PREV_USUM_${_tid}:-0}; _dn=\${TH_PREV_DN_${_tid}:-0}; _lchg=\${TH_PREV_LCHG_${_tid}:-0}; _spk=\${TH_PREV_SPK_${_tid}:-0}"
-    eval "_pcomm=\${TH_PREV_COMM_${_tid}:-}"
-    case "$_up" in ''|*[!0-9]*) _up=0 ;; esac
-    case "$_usum" in ''|*[!0-9]*) _usum=0 ;; esac
+    eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _cg=\${TH_CG_${_tid}:-1}; _ov=\${TH_OBSV_${_tid}:-}; _app=\${TH_APP_${_tid}:-}; _comm=\${TH_CUR_COMM_${_tid}}; _gone=\${TH_SWGONE_${_tid}:-0}"
+    [ -z "$_rm" ] && [ "$_cg" = "0" ] && [ "$_gone" = "0" ] || continue
+    case "$_role" in
+      WORK) ;;
+      UNKNOWN) [ "$_ov" = "small" ] || continue ;;
+      *) continue ;;
+    esac
+    eval "_peak=\${TH_PEAK_${_tid}:-0}; _wake=\${TH_WAKE_${_tid}:-0}"
+    case "$_peak" in ''|*[!0-9]*) _peak=0 ;; esac
+    case "$_wake" in ''|*[!0-9]*) _wake=0 ;; esac
+    eval "_spk=\${TH_PREV_SPK_${_tid}:-0}; _dn=\${TH_PREV_DN_${_tid}:-0}; _lchg=\${TH_PREV_LCHG_${_tid}:-0}; _pcomm=\${TH_PREV_COMM_${_tid}:-}"
+    case "$_spk" in ''|*[!0-9]*) _spk=0 ;; esac
     case "$_dn" in ''|*[!0-9]*) _dn=0 ;; esac
     case "$_lchg" in ''|*[!0-9]*) _lchg=0 ;; esac
-    case "$_spk" in ''|*[!0-9]*) _spk=0 ;; esac
-    [ "$_pcomm" = "$_comm" ] || { _up=0; _usum=0; _dn=0; _lchg=0; _spk=0; }
-    if [ "$_raw" -ge "$_dwp" ]; then
-      _up=$((_up + 1)); _usum=$((_usum + _raw))
-      if [ "$_up" -gt "$_dwin" ]; then
-        _up=$_dwin; _usum=$((_raw * _up))
-      fi
-    else
-      _up=0; _usum=0
-    fi
-    if [ "$_raw" -ge "$_spk_pct" ]; then
-      _spk=$((_spk + 1))
-      [ "$_spk" -le 30 ] || _spk=30
+    [ "$_pcomm" = "$_comm" ] || { _spk=0; _dn=0; _lchg=0; }
+    if [ "$_peak" -ge "$_spk_pct" ] || { [ "$_spk_wake" -gt 0 ] && [ "$_wake" -ge "$_spk_wake" ]; }; then
+      _spk=$((_spk + 1)); [ "$_spk" -le 30 ] || _spk=30
     else
       _spk=0
     fi
-    _avg=0; [ "$_up" -gt 0 ] && _avg=$((_usum / _up))
-    if [ "$_raw" -lt "$_ddp" ]; then _dn=$((_dn + 1)); else _dn=0; fi
-    eval "TH_DYN_UP_${_tid}=\"$_up\"; TH_DYN_USUM_${_tid}=\"$_usum\"; TH_DYN_DN_${_tid}=\"$_dn\"; TH_LCHG_${_tid}=\"$_lchg\"; TH_DYN_SPK_${_tid}=\"$_spk\""
-    if [ "$_app" = "$THREAD_MASK_BIG" ]; then
+    if [ "$_peak" -lt "$_ddp" ] && { [ "$_spk_wake" -le 0 ] || [ "$_wake" -lt "$_spk_wake" ]; }; then
+      _dn=$((_dn + 1))
+    else
+      _dn=0
+    fi
+    _score=$(( _peak * 100 + _wake ))
+    eval "TH_DYN_SPK_${_tid}=\"$_spk\"; TH_DYN_DN_${_tid}=\"$_dn\"; TH_LCHG_${_tid}=\"$_lchg\""
+    # 上一轮是否处于“尖峰临时大核”状态（up 字段：1=临时；观察分类 big 不算临时）
+    eval "_pt=\${TH_PREV_UP_${_tid}:-0}"
+    case "$_pt" in 0|1) ;; *) _pt=0 ;; esac
+    if [ "$_pt" = "1" ] && thread_mask_is_big "$_app"; then
       if [ "$_dn" -ge "$_ddw" ] && [ $((_now - _lchg)) -ge "$_dmig" ]; then
-        :   # 持续低占用 + 冷却到期：保持默认小核（确认后收回）
+        :   # 持续低载 + 冷却到期：收回小核
       elif [ "$_keep_n" -lt "$_dmax" ]; then
         _keep_list="${_keep_list}${_keep_list:+ }$_tid"
         _keep_n=$((_keep_n + 1))
+        eval "TH_TEMP_${_tid}=1"
       fi
     else
-      _cand=0 _score=0
-      if [ "$_spk" -ge "$_spk_win" ]; then
-        _cand=1; _score=$_raw
-      elif [ "$_role" = "UNKNOWN" ] && [ "$_up" -ge "$_dwin" ] && [ "$_avg" -ge "$_dap" ]; then
-        _cand=1; _score=$_avg
-      fi
-      if [ "$_cand" = "1" ] && [ $((_now - _lchg)) -ge "$_dmig" ]; then
+      # 非临时大核：观察分类为 small 的（或刚被重新分类 small 的）若满足尖峰条件，重新临时升
+      if [ "$_spk" -ge "$_spk_win" ] && [ $((_now - _lchg)) -ge "$_dmig" ]; then
         _cand_ids="${_cand_ids}${_tid} "
         eval "TH_CSCORE_${_tid}=\"$_score\""
       fi
@@ -1055,6 +1358,7 @@ thread_auto_cycle() {
     done
     [ -n "$_best" ] || break
     eval "TH_WANT_${_best}=\"$THREAD_MASK_BIG\""
+    eval "TH_TEMP_${_best}=1"
     _new=" "
     for _tid in $_cand_ids; do
       [ "$_tid" = "$_best" ] || _new="${_new}${_tid} "
@@ -1065,131 +1369,62 @@ thread_auto_cycle() {
   for _tid in $_keep_list; do
     eval "TH_WANT_${_tid}=\"$THREAD_MASK_BIG\""
   done
+  fi
 
-  # 9) 规则最终覆盖（规则 > 角色 > 动态 > 小核）
+  # 9) 规则最终覆盖（规则 > 关键角色 > 观察分类 > 尖峰 > 小核）
   for _tid in $TH_CUR_TIDS; do
     eval "_rm=\${TH_RULEMASK_${_tid}:-}"
     [ -n "$_rm" ] && eval "TH_WANT_${_tid}=\"$_rm\""
   done
 
-  # 期望大核归属 key（非规则、WANT 为纯大核的线程，排序后比较）
-  _pkg=""
-  for _tid in $TH_CUR_TIDS; do
-    eval "_rm=\${TH_RULEMASK_${_tid}:-}; _w=\${TH_WANT_${_tid}:-}"
-    [ -z "$_rm" ] || continue
-    case "$_w" in ''|*[!0-9a-fA-F]*) continue ;; esac
-    [ $((0x$_w)) -ne 0 ] || continue
-    if [ "$_w" != "$THREAD_MASK_LITTLE" ] && [ $((0x$_w & THREAD_MASK_LITTLE_DEC)) -eq 0 ]; then
-      _pkg="${_pkg}${_pkg:+ }${_tid}:${_w}"
-    fi
-  done
-  if [ -n "$_pkg" ]; then
-    # shellcheck disable=SC2086
-    TH_DESIRED_BIG_KEY=$(printf '%s\n' $_pkg | LC_ALL=C sort | tr '\n' ',')
-  else
-    TH_DESIRED_BIG_KEY=""
+  # 9.5) 编译窗口覆盖（规则最优先；窗口内 top-app 非 LOW 线程全核 ff，
+  #      关键 MAIN/RENDER 仍共享大核池，LOW/后台保持小核分组）
+  if [ "$_compile_on" = "1" ]; then
+    for _tid in $TH_CUR_TIDS; do
+      eval "_rm=\${TH_RULEMASK_${_tid}:-}; _role=\${TH_ROLE_${_tid}}; _cg=\${TH_CG_${_tid}:-1}"
+      [ -z "$_rm" ] || continue
+      [ "$_cg" = "0" ] || continue
+      [ "$_role" = "LOW" ] && continue
+      case " $_cur_main $_cur_render " in *" $_tid "*) continue ;; esac
+      eval "TH_WANT_${_tid}=\"$THREAD_MASK_ALL\""
+    done
   fi
 
-  # 已绑定的非规则大核归属 key
-  _pkg=""
-  for _tid in $TH_APP_TIDS; do
-    case " $TH_CUR_TIDS " in *" $_tid "*) ;; *) continue ;; esac
-    eval "_i=\${TH_APP_${_tid}:-}; _w=\${TH_RULEMASK_${_tid}:-}"
-    [ -z "$_w" ] || continue
-    [ -n "$_i" ] || continue
-    [ "$_i" = "$THREAD_MASK_LITTLE" ] && continue
-    case "$_i" in ''|*[!0-9a-fA-F]*) continue ;; esac
-    if [ $((0x$_i & THREAD_MASK_LITTLE_DEC)) -eq 0 ] && [ $((0x$_i)) -ne 0 ]; then
-      _pkg="${_pkg}${_pkg:+ }${_tid}:${_i}"
-    fi
-  done
-  if [ -n "$_pkg" ]; then
-    # shellcheck disable=SC2086
-    TH_APPLIED_BIG_KEY=$(printf '%s\n' $_pkg | LC_ALL=C sort | tr '\n' ',')
-  else
-    TH_APPLIED_BIG_KEY=""
-  fi
+  # 10) 兼容清理：不再使用确认轮次（新关键线程即时绑定，尖峰与观察分类即时生效）
+  rm -f "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp"
 
-  # 10) 是否确认换绑
-  if [ "$_tchanged" = "1" ]; then
-    _confirmed=1
-    rm -f "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp"
-  elif [ "$TH_DESIRED_BIG_KEY" = "$TH_APPLIED_BIG_KEY" ]; then
-    _confirmed=1
-    rm -f "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp"
-  else
-    _pkg=0; _i=""
-    if [ -s "$STATE_THREAD_PENDING" ]; then
-      IFS='|' read -r _pkg _i < "$STATE_THREAD_PENDING"
-    fi
-    case "$_pkg" in ''|*[!0-9]*) _pkg=0 ;; esac
-    if [ "$_i" = "$TH_DESIRED_BIG_KEY" ]; then
-      _pkg=$((_pkg + 1))
-    else
-      _pkg=1
-      _i=$TH_DESIRED_BIG_KEY
-    fi
-    if [ "$_pkg" -ge "${TH_ACTIVE_CONFIRM:-2}" ]; then
-      _confirmed=1
-      rm -f "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp"
-    else
-      printf '%s|%s' "$_pkg" "$_i" > "$STATE_THREAD_PENDING.tmp" \
-        && mv -f "$STATE_THREAD_PENDING.tmp" "$STATE_THREAD_PENDING"
-    fi
-  fi
-
-  # 11) 写入亲和性
+  # 11) 写入亲和性（WANT 由角色/分类/尖峰直接决定，不再等待 pending）
   : > "$_tmp_applied" 2>/dev/null || return 1
   for _tid in $TH_CUR_TIDS; do
-    eval "_w=\${TH_RULEMASK_${_tid}:-}; _ticks=\${TH_WANT_${_tid}}; _i=\${TH_APP_${_tid}:-}; _comm=\${TH_CUR_COMM_${_tid}}"
+    eval "_w=\${TH_RULEMASK_${_tid}:-}; _rest=\${TH_WANT_${_tid}:-}; _i=\${TH_APP_${_tid}:-}; _comm=\${TH_CUR_COMM_${_tid}}; _role=\${TH_ROLE_${_tid}}; _gone=\${TH_SWGONE_${_tid}:-0}"
     case "$_i" in ''|*[!0-9a-fA-F]*) _i="" ;; esac
-    _rest=""   # 本轮实际写入的掩码
-    if [ -n "$_w" ]; then
-      _rest=$_w
-    elif [ "$_confirmed" = "1" ]; then
-      _rest=$_ticks
-    elif [ -z "$_i" ]; then
-      # 新线程先落小核，下一轮再根据占用上调
-      _rest=$THREAD_MASK_LITTLE
-    elif [ "$_i" = "$THREAD_MASK_LITTLE" ]; then
-      _rest=$_i
-    elif [ $((0x$_i & THREAD_MASK_LITTLE_DEC)) -eq 0 ]; then
-      # 当前占着大核：等确认后再换绑，先保持
-      _rest=$_i
-    else
-      # 规则变更残留（如 all / c0）：直接收回小核
-      [ "$_confirmed" = "1" ] || _rest=$THREAD_MASK_LITTLE
-      [ -n "$_rest" ] || _rest=$THREAD_MASK_LITTLE
+    [ -n "$_rest" ] || _rest=$THREAD_MASK_LITTLE_FG
+    [ -n "$_w" ] && _rest=$_w
+    if [ "$_gone" = "1" ] && [ -z "$_w" ]; then
+      continue
     fi
-
     _pkg="ok"
-    if [ -n "$_rest" ]; then
-      if [ "$_force" = "1" ] || [ "$_i" != "$_rest" ]; then
-        if thread_set_affinity "$_tid" "$_rest"; then
-          if [ "$_i" != "$_rest" ]; then
-            log "THREAD 绑定 tid=$_tid comm=$_comm mask=$_rest"
-            eval "_role=\${TH_ROLE_${_tid}:-UNKNOWN}"
-            if [ "$_role" = "UNKNOWN" ]; then
-              # 只记录涉及大核的换绑（升/降）；首次落小核不算，否则冷却会挡住正常升级
+    if [ "$_force" = "1" ] || [ "$_i" != "$_rest" ]; then
+      if thread_set_affinity "$_tid" "$_rest"; then
+        if [ "$_i" != "$_rest" ]; then
+          log "THREAD 绑定 tid=$_tid comm=$_comm mask=$_rest"
+          case "$_role" in
+            WORK|UNKNOWN)
               _newbig=0; _oldbig=0
-              case "$_rest" in ''|*[!0-9a-fA-F]*) ;; *)
-                [ $((0x$_rest & THREAD_MASK_LITTLE_DEC)) -eq 0 ] && [ $((0x$_rest)) -ne 0 ] && _newbig=1 ;;
-              esac
-              case "$_i" in ''|*[!0-9a-fA-F]*) ;; *)
-                [ $((0x$_i & THREAD_MASK_LITTLE_DEC)) -eq 0 ] && [ $((0x$_i)) -ne 0 ] && _oldbig=1 ;;
-              esac
+              thread_mask_is_big "$_rest" && _newbig=1
+              thread_mask_is_big "$_i" && _oldbig=1
               if [ "$_newbig" = "1" ] || [ "$_oldbig" = "1" ]; then
                 eval "TH_LCHG_${_tid}=\"$_now\""
               fi
-            fi
-          fi
-        else
-          _pkg="fail"
-          _fail=$((_fail + 1))
+              ;;
+          esac
         fi
+      else
+        _pkg="fail"
+        _fail=$((_fail + 1))
       fi
     fi
-    if [ "$_pkg" = "ok" ] && [ -n "$_rest" ]; then
+    if [ "$_pkg" = "ok" ]; then
       printf '%s|%s|%s\n' "$_tid" "$_rest" "$_comm" >> "$_tmp_applied"
       _seen="${_seen}${_seen:+ }$_tid"
       _live=$((_live + 1))
@@ -1218,14 +1453,27 @@ thread_auto_cycle() {
   fi
   THREAD_APPLIED_COUNT=$_live
 
-  # 13) 保存本轮采样（含角色/动态窗口计数；前 4 字段保持兼容）
+  # 12.5) 保存观察分类（清理已退出/改名的旧项）
+  : > "$_tmp_obs" 2>/dev/null
+  for _tid in $TH_CUR_TIDS; do
+    eval "_ov=\${TH_OBSV_${_tid}:-}; _oc=\${TH_OBSCOMM_${_tid}:-}"
+    [ -n "$_ov" ] || continue
+    [ -n "$_oc" ] || _oc="?"
+    printf '%s|%s|%s\n' "$_tid" "$_oc" "$_ov" >> "$_tmp_obs"
+  done
+  if [ -s "$_tmp_obs" ]; then
+    mv -f "$_tmp_obs" "$STATE_THREAD_OBS" 2>/dev/null
+  else
+    rm -f "$_tmp_obs" "$STATE_THREAD_OBS"
+  fi
+
+  # 13) 保存本轮采样（前 4 字段保持兼容；up/usum 字段留作兼容，dn/lchg/spk 用于尖峰回落与冷却）
   {
     printf '%s|%s|%s\n' "${_cur_total:-0}" "$_target" "$_now"
     for _tid in $TH_CUR_TIDS; do
       eval "_ticks=\${TH_CUR_TICKS_${_tid}}; _i=\${TH_SMOOTH_${_tid}}; _comm=\${TH_CUR_COMM_${_tid}}"
-      eval "_role=\${TH_ROLE_${_tid}:-UNKNOWN}; _up=\${TH_DYN_UP_${_tid}:-0}; _usum=\${TH_DYN_USUM_${_tid}:-0}"
-      eval "_dn=\${TH_DYN_DN_${_tid}:-0}; _lchg=\${TH_LCHG_${_tid}:-0}; _spk=\${TH_DYN_SPK_${_tid}:-0}"
-      printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$_tid" "$_ticks" "$_i" "$_comm" "$_role" "$_up" "$_usum" "$_dn" "$_lchg" "$_spk"
+      eval "_role=\${TH_ROLE_${_tid}:-UNKNOWN}; _dn=\${TH_DYN_DN_${_tid}:-0}; _lchg=\${TH_LCHG_${_tid}:-0}; _spk=\${TH_DYN_SPK_${_tid}:-0}; _tmpf=\${TH_TEMP_${_tid}:-0}"
+      printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$_tid" "$_ticks" "$_i" "$_comm" "$_role" "$_tmpf" 0 "$_dn" "$_lchg" "$_spk"
     done
   } > "$_tmp_sample" 2>/dev/null && mv -f "$_tmp_sample" "$STATE_THREAD_SAMPLE"
 
@@ -1267,6 +1515,7 @@ thread_activate() {
     fi
   fi
   thread_active_write
+  thread_active_parse >/dev/null 2>&1 || :
   # 模式 / 规则文件变化，或首次启用：重新开始采样与确认
   if [ "$_old_mode" != "${THREAD_ACTIVE_MODE:-}" ] || [ "$_old_rules" != "${THREAD_ACTIVE_RULES:-}" ]; then
     rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING"
@@ -1280,7 +1529,8 @@ thread_disable() {
   thread_lock
   thread_release_all
   rm -f "$STATE_THREAD_ACTIVE" "$STATE_THREAD_ACTIVE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" "$STATE_THREAD_FG" \
-        "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_APPLIED.tmp"
+        "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_APPLIED.tmp" \
+        "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
   THREAD_APPLIED_COUNT=0
   thread_unlock
   return 0
@@ -1290,6 +1540,8 @@ thread_disable() {
 # 成功时设置 THREAD_ACTIVE=1 及 THREAD_ACTIVE_* 全局值；返回 1 表示未启用或不可用
 thread_prepare() {
   local _file _mode _top _pct _conf _guard _dwin _dwp _dap _mig _ddp _ddw _dmax _spk_pct _spk_win
+  local _sample_ms _obs_ms _obs_sample_ms _obs_peak _obs_avg _spike_wake
+  local _comp_ms _comp_cores _comp_win
   THREAD_ACTIVE=0
   THREAD_ACTIVE_MODE=""
   THREAD_ACTIVE_RULES=""
@@ -1320,8 +1572,8 @@ thread_prepare() {
   _pct=${THREAD_ACTIVE_PCT:-5}
   case "$_pct" in ''|*[!0-9]*) _pct=5 ;; esac
   [ "$_pct" -le 100 ] || _pct=100
-  _conf=${THREAD_CONFIRM_ROUNDS:-2}
-  case "$_conf" in ''|*[!0-9]*) _conf=2 ;; esac
+  _conf=${THREAD_CONFIRM_ROUNDS:-1}
+  case "$_conf" in ''|*[!0-9]*) _conf=1 ;; esac
   [ "$_conf" -ge 1 ] || _conf=1
   _guard=${THREAD_RENDER_GUARD:-1}
   case "$_guard" in 0|1) ;; *) _guard=1 ;; esac
@@ -1351,10 +1603,43 @@ thread_prepare() {
   _spk_pct=${THREAD_SPIKE_PCT:-60}
   case "$_spk_pct" in ''|*[!0-9]*) _spk_pct=60 ;; esac
   [ "$_spk_pct" -le 100 ] || _spk_pct=60
-  _spk_win=${THREAD_SPIKE_WINDOWS:-2}
-  case "$_spk_win" in ''|*[!0-9]*) _spk_win=2 ;; esac
-  [ "$_spk_win" -ge 1 ] || _spk_win=2
-  [ "$_spk_win" -le 10 ] || _spk_win=2
+  _spk_win=${THREAD_SPIKE_WINDOWS:-1}
+  case "$_spk_win" in ''|*[!0-9]*) _spk_win=1 ;; esac
+  [ "$_spk_win" -ge 1 ] || _spk_win=1
+  [ "$_spk_win" -le 10 ] || _spk_win=1
+  _sample_ms=${THREAD_SAMPLE_MS:-500}
+  case "$_sample_ms" in ''|*[!0-9]*) _sample_ms=500 ;; esac
+  [ "$_sample_ms" -ge 100 ] || _sample_ms=500
+  [ "$_sample_ms" -le 1000 ] || _sample_ms=500
+  _obs_ms=${THREAD_OBSERVE_MS:-2000}
+  case "$_obs_ms" in ''|*[!0-9]*) _obs_ms=2000 ;; esac
+  [ "$_obs_ms" -ge 250 ] || _obs_ms=2000
+  [ "$_obs_ms" -le 10000 ] || _obs_ms=2000
+  _obs_sample_ms=${THREAD_OBS_SAMPLE_MS:-250}
+  case "$_obs_sample_ms" in ''|*[!0-9]*) _obs_sample_ms=250 ;; esac
+  [ "$_obs_sample_ms" -ge 50 ] || _obs_sample_ms=250
+  [ "$_obs_sample_ms" -le 1000 ] || _obs_sample_ms=250
+  _obs_peak=${THREAD_OBS_PEAK_PCT:-60}
+  case "$_obs_peak" in ''|*[!0-9]*) _obs_peak=60 ;; esac
+  [ "$_obs_peak" -le 100 ] || _obs_peak=60
+  _obs_avg=${THREAD_OBS_AVG_PCT:-30}
+  case "$_obs_avg" in ''|*[!0-9]*) _obs_avg=30 ;; esac
+  [ "$_obs_avg" -le 100 ] || _obs_avg=30
+  _spike_wake=${THREAD_SPIKE_WAKE:-20}
+  case "$_spike_wake" in ''|*[!0-9]*) _spike_wake=20 ;; esac
+  [ "$_spike_wake" -le 10000 ] || _spike_wake=20
+  _comp_ms=${THREAD_COMPILE_MAX_MS:-300000}
+  case "$_comp_ms" in ''|*[!0-9]*) _comp_ms=300000 ;; esac
+  [ "$_comp_ms" -ge 5000 ] || _comp_ms=300000
+  [ "$_comp_ms" -le 3600000 ] || _comp_ms=300000
+  _comp_cores=${THREAD_COMPILE_EXIT_CORES:-1}
+  case "$_comp_cores" in ''|*[!0-9]*) _comp_cores=1 ;; esac
+  [ "$_comp_cores" -ge 1 ] || _comp_cores=1
+  [ "$_comp_cores" -le 8 ] || _comp_cores=1
+  _comp_win=${THREAD_COMPILE_EXIT_WINDOWS:-5}
+  case "$_comp_win" in ''|*[!0-9]*) _comp_win=5 ;; esac
+  [ "$_comp_win" -ge 1 ] || _comp_win=5
+  [ "$_comp_win" -le 60 ] || _comp_win=5
 
   if [ "$_mode" = "rules" ]; then
     _file=$(thread_rules_path 2>/dev/null) || {
@@ -1400,6 +1685,15 @@ thread_prepare() {
   THREAD_ACTIVE_DYN_MAX=$_dmax
   THREAD_ACTIVE_SPIKE_PCT=$_spk_pct
   THREAD_ACTIVE_SPIKE_WINDOWS=$_spk_win
+  THREAD_ACTIVE_SAMPLE_MS=$_sample_ms
+  THREAD_ACTIVE_OBS_MS=$_obs_ms
+  THREAD_ACTIVE_OBS_SAMPLE_MS=$_obs_sample_ms
+  THREAD_ACTIVE_OBS_PEAK_PCT=$_obs_peak
+  THREAD_ACTIVE_OBS_AVG_PCT=$_obs_avg
+  THREAD_ACTIVE_SPIKE_WAKE=$_spike_wake
+  THREAD_ACTIVE_COMPILE_MAX_MS=$_comp_ms
+  THREAD_ACTIVE_COMPILE_EXIT_CORES=$_comp_cores
+  THREAD_ACTIVE_COMPILE_EXIT_WINDOWS=$_comp_win
   THREAD_ACTIVE=1
   # 让 activate 识别模式
   TH_ACTIVE_MODE=$_mode
@@ -1512,6 +1806,7 @@ thread_summary_text() {
 cmd_thread() {
   local _sub=${1:-status} _file _active=0 _i _pkg _thr _spec _mask _tid _name _amask _n=0 _mode
   local _mactive="" _target="" _ticks=0 _rloaded=0 _tcount _applied_show=0
+  local _cstat="" _nowc=0 _crem=0
   ensure_dirs || return 1
   case "$_sub" in
     status|'') ;;
@@ -1579,15 +1874,29 @@ cmd_thread() {
   if [ "$_mactive" = "auto" ]; then
     say "模式: 自动选核"
     if [ "$_active" = "1" ]; then
-      say "自动参数: 采样 1s · 角色规则 开 · 动态 ${TH_ACTIVE_DYN_WIN}窗/单窗≥${TH_ACTIVE_DYN_WIN_PCT}%/均值≥${TH_ACTIVE_DYN_AVG_PCT}% · 尖峰≥${TH_ACTIVE_SPIKE_PCT:-60}%×${TH_ACTIVE_SPIKE_WINDOWS:-2}窗 → 共享大核 c3 · 降级 ${TH_ACTIVE_DYN_DOWN_WIN}窗 · 迁移冷却 ${TH_ACTIVE_MIGRATE}s · 动态上限 ${TH_ACTIVE_DYN_MAX}（Unity 2） · 渲染保护 $([ "$TH_ACTIVE_GUARD" = "1" ] && printf '开' || printf '关')"
+      say "自动参数: 两级分级（小核簇 vs 共享大核池，无中核） · 短窗 ${TH_ACTIVE_SAMPLE_MS}ms · 未知观察 ${TH_ACTIVE_OBS_MS}ms/${TH_ACTIVE_OBS_SAMPLE_MS}ms（峰值≥${TH_ACTIVE_OBS_PEAK_PCT}%/均值≥${TH_ACTIVE_OBS_AVG_PCT}%） · 关键线程即时共享大核 c3 · 尖峰≥${TH_ACTIVE_SPIKE_PCT}% 或唤醒≥${TH_ACTIVE_SPIKE_WAKE}/窗×${TH_ACTIVE_SPIKE_WINDOWS} → 临时共享大核 · 回落 ${TH_ACTIVE_DYN_DOWN_WIN}窗 · 冷却 ${TH_ACTIVE_MIGRATE}s · 动态上限 ${TH_ACTIVE_DYN_MAX}（Unity 2） · 渲染保护 $([ "$TH_ACTIVE_GUARD" = "1" ] && printf '开' || printf '关')"
       if thread_auto_prepare_masks 2>/dev/null; then
-        say "大核共享池: CPU $(printf '%s' "$CPUSET_BIG" | awk '{for(i=NF;i>=1;i--) printf "%s%s", (i<NF?" ":""), $i}') (mask $THREAD_MASK_BIG)（MAIN/RENDER 共享，不再独占 6/7）"
+        say "大核共享池: CPU $(printf '%s' "$CPUSET_BIG" | awk '{for(i=NF;i>=1;i--) printf "%s%s", (i<NF?" ":""), $i}') (mask $THREAD_MASK_BIG)（MAIN/RENDER 等关键线程即时共享，不再独占 6/7）"
+        _fgl="" _bgl="" _nlc=0
+        for _c in $CPUSET_LITTLE; do
+          _nlc=$((_nlc + 1))
+          if [ "$_nlc" -le 4 ]; then _fgl="${_fgl}${_fgl:+ }$_c"; else _bgl="${_bgl}${_bgl:+ }$_c"; fi
+        done
+        [ -n "$_bgl" ] || _bgl=$_fgl
+        say "小核分组: 前台工作 CPU ${_fgl} (mask ${THREAD_MASK_LITTLE_FG}) · 后台/低优 CPU ${_bgl} (mask ${THREAD_MASK_LITTLE_BG})（LOW 不升大核）"
       fi
       if [ -s "$STATE_THREAD_SAMPLE" ]; then
         IFS='|' read -r _ticks _target _i < "$STATE_THREAD_SAMPLE"
         case "$_target" in ''|*[!A-Za-z0-9_.]*) _target="" ;; esac
       fi
       say "前台: ${_target:-未识别}"
+      _cstat="关（手动 sched compile on [秒] 开启，默认 $(( ${TH_ACTIVE_COMPILE_MS:-300000} / 1000 ))s）"
+      if thread_compile_parse; then
+        _nowc=$(date +%s); [ -n "${THREAD_NOW:-}" ] && _nowc=$THREAD_NOW
+        _crem=$((TH_CP_UNTIL - _nowc)); [ "$_crem" -ge 0 ] || _crem=0
+        _cstat="开（目标 ${TH_CP_PKG}，剩余 ${_crem}s，低载 ${TH_CP_LOW}/${TH_ACTIVE_COMPILE_EXIT_WINDOWS:-5}）"
+      fi
+      say "编译窗口: ${_cstat}（窗口内 WORK/未知→全核 ff，LOW 仍 [4-5]，关键线程共享大核；连续低载 <${TH_ACTIVE_COMPILE_EXIT_CORES:-1} 核×${TH_ACTIVE_COMPILE_EXIT_WINDOWS:-5} 轮或到点退出）"
     fi
   elif [ "$_mactive" = "rules" ]; then
     say "模式: 固定规则（按线程名）"
@@ -1660,4 +1969,91 @@ cmd_thread() {
     fi
   fi
   return 0
+}
+
+# CLI: sched compile [on [秒]|off|status]
+#   手动编译窗口（默认关、不自动触发）：游戏内着色器/资源编译慢时临时把 top-app 非 LOW 线程放开全核。
+cmd_compile() {
+  local _sub=${1:-status} _secs _now _until _pkg _max_ms _max_s _exit_cores _exit_win _remain
+  ensure_dirs || return 1
+  _max_ms=300000; _exit_cores=1; _exit_win=5
+  if [ -f "$STATE_THREAD_ACTIVE" ] && thread_active_parse; then
+    _max_ms=${TH_ACTIVE_COMPILE_MS:-300000}
+    _exit_cores=${TH_ACTIVE_COMPILE_EXIT_CORES:-1}
+    _exit_win=${TH_ACTIVE_COMPILE_EXIT_WINDOWS:-5}
+  fi
+  case "$_max_ms" in ''|*[!0-9]*) _max_ms=300000 ;; esac
+  [ "$_max_ms" -ge 5000 ] || _max_ms=300000
+  [ "$_max_ms" -le 3600000 ] || _max_ms=300000
+  _max_s=$((_max_ms / 1000))
+
+  case "$_sub" in
+    status)
+      say "== Fnn 编译窗口（手动，默认关）=="
+      if thread_engine_enabled; then
+        say "线程调度引擎: 内置（开）"
+      else
+        say "线程调度引擎: 已关闭（请先 sched thread on）"
+      fi
+      if [ -f "$STATE_THREAD_ACTIVE" ]; then
+        say "线程模式: $([ "${TH_ACTIVE_MODE:-}" = "auto" ] && printf '自动选核' || printf '固定规则（编译窗口仅支持自动选核）')"
+      else
+        say "线程模式: 未启用（先开启线程调度并切到 gaming 等模式）"
+      fi
+      if thread_compile_parse; then
+        _now=$(date +%s); [ -n "${THREAD_NOW:-}" ] && _now=$THREAD_NOW
+        _remain=$((TH_CP_UNTIL - _now)); [ "$_remain" -ge 0 ] || _remain=0
+        if [ "$_remain" -gt 0 ]; then
+          say "编译窗口: 开（目标 ${TH_CP_PKG}，剩余 ${_remain}s，低载 ${TH_CP_LOW}/${_exit_win}）"
+        else
+          say "编译窗口: 已到期（目标 ${TH_CP_PKG}，等待下一轮线程循环清理）"
+        fi
+      else
+        say "编译窗口: 关（手动 sched compile on [秒] 或 WebUI 按钮开启，默认 ${_max_s}s）"
+      fi
+      say "参数: 最长 ${_max_s}s · 连续低载 <${_exit_cores} 核 × ${_exit_win} 轮（约 ${_exit_win}s）提前退出 · 宽限 5s"
+      say "窗口内: top-app WORK/未知 → 全核 [0-7]（ff）；MAIN/RENDER 仍共享大核池；后台/LOW 仍小核 [4-5]；规则文件最优先"
+      return 0 ;;
+    on)
+      if ! thread_engine_enabled; then
+        err "内置线程调度已关闭（请先 sched thread on）"
+        return 1
+      fi
+      if [ ! -f "$STATE_THREAD_ACTIVE" ]; then
+        err "线程功能未启用（请先开启线程调度并切到 gaming 等启用线程的模式）"
+        return 1
+      fi
+      thread_active_parse || { err "线程配置无法解析"; return 1; }
+      if [ "${TH_ACTIVE_MODE:-}" != "auto" ]; then
+        err "编译窗口仅支持自动选核模式（当前为固定规则）"
+        return 1
+      fi
+      _secs=${2:-$_max_s}
+      case "$_secs" in ''|*[!0-9]*) err "时长需为秒数: sched compile on [秒]"; return 2 ;; esac
+      if [ "$_secs" -lt 5 ]; then err "时长至少 5 秒"; return 2; fi
+      [ "$_secs" -le 3600 ] || _secs=3600
+      thread_auto_prepare_masks || { err "无法探测大小核"; return 1; }
+      thread_collect_auto_pids
+      _pkg=$TH_AUTO_TARGET
+      if [ -z "$_pkg" ] || [ -z "$TH_PIDS" ]; then
+        err "当前未检测到前台目标应用（请先进入游戏再执行）"
+        return 1
+      fi
+      _now=$(date +%s); [ -n "${THREAD_NOW:-}" ] && _now=$THREAD_NOW
+      _until=$((_now + _secs))
+      printf '%s|%s|%s|0\n' "$_pkg" "$_now" "$_until" > "$STATE_THREAD_COMPILE.tmp" 2>/dev/null && \
+        mv -f "$STATE_THREAD_COMPILE.tmp" "$STATE_THREAD_COMPILE"
+      thread_runtime_poll 1
+      say "编译窗口: 已开启（目标 ${_pkg}，${_secs}s 后到期或连续低载自动退出）"
+      say "窗口内: WORK/未知 → 全核 [0-7]；MAIN/RENDER 共享大核；LOW/后台保持小核；可 sched compile off 提前结束"
+      return 0 ;;
+    off)
+      rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+      if thread_engine_enabled && [ -f "$STATE_THREAD_ACTIVE" ]; then
+        thread_runtime_poll 1
+      fi
+      say "编译窗口: 已关闭（已恢复两级分级）"
+      return 0 ;;
+    *) err "用法: sched compile [status|on [秒]|off]"; return 2 ;;
+  esac
 }

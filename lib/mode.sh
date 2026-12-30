@@ -51,6 +51,12 @@ load_profile() {
   THREAD_ACTIVE_PCT=5       # 活跃门槛：平滑占用达到该百分比才参与大核排名
   THREAD_CONFIRM_ROUNDS=2   # 大核归属变化需连续确认的轮数（每轮约 2 秒）
   THREAD_RENDER_GUARD=1     # 1=渲染类线程至少保留一个大核名额
+  THREAD_DYN_WINDOWS=3; THREAD_DYN_WIN_PCT=25; THREAD_DYN_AVG_PCT=35
+  THREAD_DYN_DOWN_PCT=10; THREAD_DYN_DOWN_WINDOWS=2; THREAD_MIGRATE_MIN=3
+  THREAD_DYN_MAX=1; THREAD_SPIKE_PCT=60; THREAD_SPIKE_WINDOWS=1; THREAD_SPIKE_WAKE=20
+  THREAD_SAMPLE_MS=500; THREAD_OBSERVE_MS=2000; THREAD_OBS_SAMPLE_MS=250
+  THREAD_OBS_PEAK_PCT=60; THREAD_OBS_AVG_PCT=30
+  THREAD_COMPILE_MAX_MS=300000; THREAD_COMPILE_EXIT_CORES=1; THREAD_COMPILE_EXIT_WINDOWS=5
 
   . "$_pf"
   return 0
@@ -472,7 +478,8 @@ cmd_status() {
 cmd_detect() {
   local _r _d _m _i _f _found _p _path _hot _def _g _tf
 
-  load_platform
+  # 诊断命令：绕过平台探测缓存，始终按当前硬件重新匹配
+  SCHED_PLATFORM_NOCACHE=1 load_platform
   say "== Fnn 环境探测 =="
   say "平台: ${PLATFORM_ID:-generic} - ${PLATFORM_NAME:-未知}"
 
@@ -603,6 +610,8 @@ cmd_restore() {
         "$STATE_THREAD_ACTIVE" "$STATE_THREAD_ACTIVE.tmp" "$STATE_THREAD_APPLIED" \
         "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" \
         "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
+        "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" \
+        "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp" \
         "$STATE_THREAD_APPLIED.tmp" "$STATE_THREAD_FG" "$STATE_THREAD_ENGINE"
   release_lock
   say "已恢复基线（CPU / GPU / 刷新率 / 触控 / 内存 vm / 线程亲和性 / 线程调度 / 应用接管状态）"

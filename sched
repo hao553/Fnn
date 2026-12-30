@@ -33,9 +33,11 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
   mode [normal|gaming|benchmark|powersave] [--no-timeout]
         查看 / 切换模式
         normal    普通模式（schedutil，小核 700–1800 MHz、大核 900–1900 MHz、GPU 400–700 MHz，以 SM4375 为例）
-        gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 最低 70% / 上限 100%，触控与刷新率最高；
-                  内置线程调度（实验性，默认关）开启后：前景 top-app 的 MAIN/RENDER 共享大核池 c3=[6,7]，
-                  其余落小核；未命中规则的 UNKNOWN/WORK 线程持续高占用或连续短时尖峰才临时升 c3
+        gaming    游戏模式（小核 1500–1800 MHz、大核 1900–2000 MHz、GPU 下限 490MHz / 上限 100%，触控与刷新率最高；
+                  内置线程调度（实验性，默认关）开启后两级分级：小核簇 vs 共享大核池 c3=[6,7]（无中核）；
+                  MAIN/RENDER 等关键线程即时共享大核；前台 WORK 小核[0-3]、后台/LOW 小核[4-5]（LOW 不升大核）；
+                  未知线程观察 2s（每 250ms 采样，峰值≥60% 或均值≥30% 分类，已分类不重审）；
+                  WORK/UNKNOWN-small 短窗 500ms 峰值≥60% 或唤醒≥20 次 → 临时共享大核
                   （默认上限 1，Unity 引擎特征游戏共享池放宽到 2；threads.conf 命中的线程仍按固定规则）；
                   sched thread on/off 或 WebUI 开关控制，关闭后不写 cpuset、不绑线程）
         benchmark 跑分模式（全核 performance 锁最高频，默认 600 秒后自动回退 normal）
@@ -48,8 +50,9 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
         查看 / 设置触控采样率（可整层开关；off 恢复基线，on=重新启用）
   mem         查看内存容量 / 颗粒 / zram 与当前 vm 参数（轻量内存调度状态）
   thread [status|apply|on|off]
-        查看 / 重新应用 / 开关内置线程调度（自动选核：前台 App 线程按占用上大核/小核；固定规则文件默认
-        profiles/threads.conf，可用 conf/threads.conf 覆盖；gaming.conf 的 THREAD_MODE=rules 切回纯规则）
+        查看 / 重新应用 / 开关内置线程调度（自动选核：两级分级——小核簇 vs 共享大核池，关键线程即时共享大核、
+        未知线程 2s 观察分类、短窗尖峰补漏；固定规则文件默认 profiles/threads.conf，可用 conf/threads.conf 覆盖；
+        gaming.conf 的 THREAD_MODE=rules 切回纯规则）
         on/off  打开 / 关闭「内置线程调度」总开关（默认关，实验性）：关闭后不写 cpuset 分组、不绑定线程
                 （并恢复基线），方便你自行安装其他线程调度模块（如 fas-rs / Uperf / Scene 的线程部分）；
                 不要再同时开启外部 CPU 频率调度；CPU / GPU / 显示 / 内存仍由 Fnn 调节
@@ -65,6 +68,11 @@ Fnn（前身 perf-sched）—— 安卓性能调度模块（骁龙 4 系 / 6 系
         clear                         全部用户应用重置为普通模式
         on/off                        打开/关闭应用独立模式管理
         fg                            立即识别一次前台应用并更新 state/app_fg
+  compile [on [秒]|off|status]
+        手动编译窗口（默认关、不自动触发）：游戏内首次「编译着色器」/大更新后资源加载慢时，临时开启
+        （默认 300 秒，可 THREAD_COMPILE_MAX_MS 配置）；窗口内 top-app 的 WORK/未知线程放开全核 [0-7]，
+        MAIN/RENDER 仍共享大核池，后台/LOW 保持小核 [4-5]，固定规则仍最优先；
+        连续低载（<1 核 × 5 轮）或到点自动退出，回到两级分级。需内置线程调度开启且为自动选核模式
   status      当前状态摘要（模式 / 频率 / 刷新率 / 内存 / 应用接管 / 守护进程）
   json        输出完整状态 JSON（只读；供模块 WebUI 页面使用）
   detect      探测：平台、CPU 集群、GPU、显示模式列表、触控节点命中、内存
@@ -87,6 +95,7 @@ case "$_cmd" in
   touch)   cmd_touch "$@" ;;
   mem)     cmd_mem "$@" ;;
   thread)  cmd_thread "$@" ;;
+  compile) cmd_compile "$@" ;;
   app)     cmd_app "$@" ;;
   status)  cmd_status "$@" ;;
   json)    cmd_json "$@" ;;

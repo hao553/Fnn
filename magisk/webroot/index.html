@@ -82,6 +82,8 @@
   .hint{font-size:11px; color:var(--faint); white-space:nowrap}
   .sub{font-size:12px; color:var(--dim); margin-top:4px; line-height:1.5; word-break:break-word}
   .card-foot{font-size:11px; color:var(--faint); line-height:1.65; margin-top:12px; padding-top:10px; border-top:1px dashed rgba(255,255,255,.07); word-break:break-word}
+  .compile-row{display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px; padding-top:10px; border-top:1px dashed rgba(255,255,255,.07)}
+  .compile-state{font-size:11px; color:var(--faint); line-height:1.5; flex:1 1 100%}
   .card-foot.plain{margin-top:0; padding-top:0; border-top:0}
   .note{margin:0; font-size:12px; line-height:1.7; color:#8b95aa}
 
@@ -277,8 +279,13 @@
           <div class="card-title" data-en="Built-in thread scheduling">内置线程调度</div>
           <button type="button" class="switch" id="thread-switch" aria-label="内置线程调度开关" data-en-aria="Built-in thread scheduling switch"></button>
         </div>
-        <p class="note" data-en="Experimental, off by default. When on, Fnn applies cpuset groups and thread affinity itself. If a game stutters or drops frames, turn it off: cpuset writes and thread binding are skipped and the baseline is restored. You can then use the thread part of an external module (fas-rs / Uperf / Scene etc.), but do NOT also enable an external CPU frequency scheduler at the same time; CPU, GPU, display and memory stay managed by Fnn.">实验性功能，默认关闭。开启时由 Fnn 写入 cpuset 分组并绑定线程；内置线程尚未适配所有游戏，遇到掉帧/卡顿时关闭即可：不再写 cpuset、不绑定线程并恢复基线，可改用外部线程模块（fas-rs / Uperf / Scene 等）的线程部分，但不要再同时开启外部 CPU 频率调度；CPU / GPU / 显示 / 内存仍由 Fnn 调节。</p>
+        <p class="note" data-en="Experimental, off by default. Two-level split (little-core cluster vs shared big-core pool): key threads (MAIN/RENDER) enter the shared big-core pool immediately, unknown threads are observed for 2s (250ms ticks sampling), WORK/UNKNOWN-small threads may temporarily enter the pool on a 500ms spike (peak ≥60% or ≥20 wakeups), LOW (GC/audio/AGC/binder) never gets big cores. When on, Fnn applies cpuset groups and thread affinity itself. If a game stutters or drops frames, turn it off: cpuset writes and thread binding are skipped and the baseline is restored. You can then use the thread part of an external module (fas-rs / Uperf / Scene etc.), but do NOT also enable an external CPU frequency scheduler at the same time; CPU, GPU, display and memory stay managed by Fnn. When in-game shader compilation is slow, start the Compile window below manually (300s default: workers use all cores, LOW stays on little cores, exits early on low load).">实验性功能，默认关闭。两级分级（小核簇 vs 共享大核池）：关键线程（MAIN/RENDER）即时共享大核，未知线程观察 2s（250ms 采样），WORK/UNKNOWN-small 按 500ms 短窗尖峰（峰值≥60% 或唤醒≥20）临时补漏，LOW（GC/音频/AGC/binder）永不升大核。开启时由 Fnn 写入 cpuset 分组并绑定线程；内置线程尚未适配所有游戏，遇到掉帧/卡顿时关闭即可：不再写 cpuset、不绑定线程并恢复基线，可改用外部线程模块（fas-rs / Uperf / Scene 等）的线程部分，但不要再同时开启外部 CPU 频率调度；CPU / GPU / 显示 / 内存仍由 Fnn 调节。游戏内编译着色器慢时可在下方手动开启「编译窗口」（默认 300 秒，窗口内工作线程放开全核、LOW 仍小核，连续低载自动退出）。</p>
         <div class="card-foot" id="thread-engine-foot"></div>
+        <div class="compile-row">
+          <button type="button" class="ghost sm" id="compile-on" data-en="Start compile window">开启编译窗口</button>
+          <button type="button" class="ghost sm" id="compile-off" data-en="Stop window">结束窗口</button>
+          <span class="compile-state" id="compile-state"></span>
+        </div>
       </div>
 
       <div class="card">
@@ -423,7 +430,7 @@
       <div class="card">
         <div class="card-head">
           <div class="card-title" data-en="Testing &amp; feedback">测试与反馈</div>
-          <div class="hint" id="fb-ver">Fnn v1.2.1</div>
+          <div class="hint" id="fb-ver">Fnn v1.2.2</div>
         </div>
         <p class="note" data-en="Testing, new-device adaptation or bug reports: &lt;strong&gt;861741279@qq.com&lt;/strong&gt;">测试、新机型适配或问题反馈请联系：<strong>861741279@qq.com</strong></p>
       </div>
@@ -935,6 +942,21 @@
     setText('thread-engine-foot', thOn
       ? L('当前：内置线程调度开启（实验性 · cpuset 分组 + 线程亲和性由 Fnn 接管；异常游戏可在应用页设为「不接管线程」）', 'Now: on (experimental · cpuset groups and thread affinity managed by Fnn; set abnormal games to "Threads: off" on the Apps page)')
       : L('当前：已关闭（默认 · 不写 cpuset、不绑定线程，支持接入 fas-rs / Uperf / Scene 等外部线程模块，勿与外部 CPU 频率调度同时开启）', 'Now: off (default · no cpuset writes, no thread binding; compatible with external thread modules such as fas-rs / Uperf / Scene, do not run an external CPU frequency scheduler at the same time)'));
+
+    var cp = DATA.thread && DATA.thread.compile;
+    var cpState = $('compile-state'), cpOnBtn = $('compile-on'), cpOffBtn = $('compile-off');
+    var cpRemain = 0, cpActive = false;
+    if (cp && cp.until){
+      cpRemain = Math.max(0, Math.round(Number(cp.until) - Date.now() / 1000));
+      cpActive = cpRemain > 0;
+    }
+    if (cpOnBtn) cpOnBtn.disabled = !thOn;
+    if (cpOffBtn) cpOffBtn.disabled = !cpActive;
+    if (cpState){
+      cpState.textContent = cpActive
+        ? L('编译窗口开启中：约剩 ' + cpRemain + ' 秒（目标 ' + cp.pkg + '）· 窗口内工作线程全核 [0-7]、LOW 仍小核、关键线程共享大核', 'Compile window on: ~' + cpRemain + 's left (target ' + cp.pkg + ') · workers use all cores [0-7], LOW stays on little cores, key threads share big cores')
+        : L('编译窗口：关（手动开启，默认 300 秒；游戏内编译着色器慢时用，工作线程临时全核，连续低载或到点自动退出）', 'Compile window: off (manual, 300s default; use when in-game shader compilation is slow — workers temporarily use all cores, exits early on low load or timeout)');
+    }
 
     var little = p.little || {}, big = p.big || {}, gpu = p.gpu || {};
     var lTags = [little.governor || '—'];
@@ -1476,6 +1498,19 @@
       });
     });
 
+    $('compile-on').addEventListener('click', function(){
+      if (!BRIDGE || !DATA) return;
+      runAction('compile on', function(){
+        return L('编译窗口已开启（默认 300 秒，连续低载或到点自动结束）', 'Compile window on (300s default; ends early on low load or at timeout)');
+      });
+    });
+    $('compile-off').addEventListener('click', function(){
+      if (!BRIDGE || !DATA) return;
+      runAction('compile off', function(){
+        return L('编译窗口已关闭（恢复两级分级）', 'Compile window off (two-level split restored)');
+      });
+    });
+
     $('ref-switch').addEventListener('click', function(){
       if (!BRIDGE || !DATA) return;
       var turningOn = !DATA.switches.refresh;
@@ -1670,9 +1705,11 @@
         return;
       }
       SCHED_BIN = bin;
-      // 首次打开主动识别一次前台（不依赖后台守护，只在打开页面时执行一次）
-      try { await ksuExec(schedCmd('app fg')); } catch(e){}
       await reload();
+      // 首屏先显示；前台识别（dumpsys）放后台，完成后静默刷新一次，避免打开页面先等半天
+      ksuExec(schedCmd('app fg')).then(function(){
+        if (!BUSY) manualRefresh(true);
+      }).catch(function(){});
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = setInterval(function(){
         if (document.hidden || BUSY || !DATA || !SCHED_BIN) return;

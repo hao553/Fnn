@@ -415,7 +415,7 @@ function mode_json(mode, label,   s) {
 
 
 # ---------------- 线程规则 ----------------
-function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied, cr, trimline, mode, target, sf, parts, np) {
+function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied, cr, trimline, mode, target, sf, parts, np, cf, cl, cparts, cp) {
   marker = ENVIRON["PS_THREAD_ACTIVE"]
   rf = ""; mode = ""; target = ""
   if (marker != "") {
@@ -471,9 +471,20 @@ function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied
     }
     close(ENVIRON["PS_THREAD_APPLIED"])
   }
+  cp = "null"
+  cf = ENVIRON["PS_THREAD_COMPILE"]
+  if (cf != "") {
+    if ((getline cl < cf) > 0) {
+      split(cl, cparts, "|")
+      if (cparts[1] ~ /^[A-Za-z0-9_.]+$/ && cparts[3] ~ /^[0-9]+$/) {
+        cp = "{\"pkg\":" jstr(cparts[1]) ",\"until\":" cparts[3] ",\"low\":" (cparts[4] ~ /^[0-9]+$/ ? cparts[4] : "0") "}"
+      }
+    }
+    close(cf)
+  }
   return "{\"enabled\":" (mode != "" ? "true" : "false") \
     ",\"mode\":" jstr(mode) ",\"path\":" jstr(rf) ",\"rules\":" n \
-    ",\"apps\":[" apps "],\"applied\":" applied ",\"target\":" jstr(target) "}"
+    ",\"apps\":[" apps "],\"applied\":" applied ",\"target\":" jstr(target) ",\"compile\":" cp "}"
 }
 
 # ---------------- 显示模式 / 应用规则 / 日志 ----------------

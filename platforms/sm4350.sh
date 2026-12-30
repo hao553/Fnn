@@ -7,8 +7,9 @@
 #   其他：8nm，2021 年；代号 holi；常见机型红米 Note 11 5G / 真我 Q3s 等
 
 #   存储 / 屏幕：视机型而定（刷新率模式列表运行时从 dumpsys 解析，不写死）
-#   注意：480 与 480+（SM4350-AC）共用 holi 代号，文件名排序保证 sm4350-ac.sh 先被匹配；
-#   只上报 holi / SM4350 的 480+ 整机会落到本文件（同 2+6、Adreno 619，仅频率上限不同）。
+#   注意：480 / 480+（SM4350-AC）/ 4 Gen 1（SM4375）共用 holi 代号。本文件只在出现
+#   sm4350 / snapdragon 480 / sd480 时命中；只上报 holi 的设备落到 sm4375.sh（已真机验证的
+#   同族 2+6、Adreno 619 配置），避免把 ro.soc.model=SM4375 的机器误判成 480。
 #
 # 本文件只描述“硬件长什么样、节点在哪”，所有模式参数都在 profiles/*.conf 里；
 # 内置 CPU / GPU 参数均为百分比，自动按真机频点表缩放，不写死频率。
@@ -17,7 +18,7 @@
 PLATFORM_ID="sm4350"
 PLATFORM_NAME="Qualcomm Snapdragon 480 (SM4350)（未真机验证）"
 # 用于匹配 ro.soc.model / ro.board.platform / 设备树 model 等（扩展正则，忽略大小写）
-PLATFORM_MATCH="sm4350|snapdragon 480|sd480|holi"
+PLATFORM_MATCH="sm4350|snapdragon 480|sd480"
 
 CPU_LITTLE_CORES=6
 CPU_BIG_CORES=2

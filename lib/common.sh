@@ -9,7 +9,7 @@
 #   SCHED_SDCARD        外置存储根（默认 /sdcard）
 #   SCHED_MODULES_DIR   Magisk 模块目录（默认 /data/adb/modules）
 
-SCHED_VERSION="1.2.1"
+SCHED_VERSION="1.2.2"
 
 SCHED_HOME="${SCHED_HOME:-/data/adb/perf-sched}"
 SCHED_SYS="${SCHED_SYS_ROOT:-/sys}"
@@ -39,6 +39,8 @@ STATE_DAEMON_PID="$STATE_DIR/daemon.pid"
 STATE_THREAD_ACTIVE="$STATE_DIR/thread_active"   # 生效配置：auto|规则|名额|门槛|确认|保护|动态窗口... 或 rules|规则文件
 STATE_THREAD_APPLIED="$STATE_DIR/thread_applied" # 每行 tid|mask|comm（已绑定的线程）
 STATE_THREAD_SAMPLE="$STATE_DIR/thread_sample"   # 自动选核采样：首行 total|target|ts，随后 tid|ticks|smooth|comm|role|up|usum|dn|lchg|spk
+STATE_THREAD_OBS="$STATE_DIR/thread_obs"         # 未知线程观察结果：每行 tid|comm|big/small（已分类不重审）
+STATE_THREAD_COMPILE="$STATE_DIR/thread_compile" # 手动编译窗口：目标包|开始时间戳|截止时间戳|连续低载计数
 STATE_THREAD_PENDING="$STATE_DIR/thread_pending" # 待确认的大核归属：轮数|tid:mask,...
 STATE_THREAD_FG="$STATE_DIR/thread_fg"           # 守护进程复用前台识别：时间戳|包名（- 表示无目标）
 STATE_THREAD_ENGINE="$STATE_DIR/thread_engine"   # 内置线程调度总开关：1=内置 0=关闭（交给外部线程模块）
@@ -171,14 +173,37 @@ release_lock() {
   return 0
 }
 
+# 平台探测结果缓存：key 带版本号，平台文件缺失或版本变化时自动失效
+#   SCHED_PLATFORM_NOCACHE=1   完全绕过缓存读写（sched detect 用，保证总是按当前硬件重新探测）
+#   SCHED_PLATFORM_READONLY=1  只读缓存、不写（sched json 用，保持只读契约）
+_platform_cache_put() { # $1=平台文件名（不含 .sh）
+  [ -n "${1:-}" ] || return 0
+  [ "${SCHED_PLATFORM_NOCACHE:-0}" = "1" ] && return 0
+  [ "${SCHED_PLATFORM_READONLY:-0}" = "1" ] && return 0
+  [ -d "$STATE_DIR" ] || return 0
+  if printf '%s|%s\n' "$SCHED_VERSION" "$1" > "$STATE_DIR/platform.cache.tmp" 2>/dev/null; then
+    mv -f "$STATE_DIR/platform.cache.tmp" "$STATE_DIR/platform.cache" 2>/dev/null
+  else
+    rm -f "$STATE_DIR/platform.cache.tmp" 2>/dev/null
+  fi
+  return 0
+}
+
 # ---------------- 平台探测 ----------------
 # 依次用 ro.soc.model / ro.board.platform / 设备树 model 等去匹配 platforms/*.sh 里的 PLATFORM_MATCH
 # 匹配不到则回退到通用平台（generic.sh，按频率自动分大小核，同样可用）
 detect_platform() {
-  local _hint="" _k _v _f _p _pat
+  local _hint="" _k _v _f _p _pat _pf _line _cver _cid
   if [ -n "${SCHED_PLATFORM:-}" ] && [ -f "$PLAT_DIR/$SCHED_PLATFORM.sh" ]; then
     . "$PLAT_DIR/$SCHED_PLATFORM.sh"
     return 0
+  fi
+  if [ "${SCHED_PLATFORM_NOCACHE:-0}" != "1" ] && [ -r "$STATE_DIR/platform.cache" ]; then
+    IFS='|' read -r _cver _cid < "$STATE_DIR/platform.cache" 2>/dev/null || :
+    if [ "$_cver" = "$SCHED_VERSION" ] && [ -n "${_cid:-}" ] && [ -f "$PLAT_DIR/$_cid.sh" ]; then
+      . "$PLAT_DIR/$_cid.sh"
+      return 0
+    fi
   fi
   for _k in ro.soc.model ro.board.platform ro.product.board ro.hardware ro.boot.hardware; do
     _v=$(getprop "$_k" 2>/dev/null) || _v=""
@@ -192,15 +217,27 @@ detect_platform() {
   _hint=$(printf '%s' "$_hint" | tr 'A-Z' 'a-z')
   for _p in "$PLAT_DIR"/*.sh; do
     [ -f "$_p" ] || continue
-    [ "$(basename "$_p")" = "generic.sh" ] && continue
-    _pat=$(sed -n 's/^PLATFORM_MATCH=//p' "$_p" 2>/dev/null | head -1 | tr -d "'\"")
+    _pf=${_p##*/}; _pf=${_pf%.sh}
+    [ "$_pf" = "generic" ] && continue
+    _pat=""
+    while IFS= read -r _line; do
+      case "$_line" in
+        PLATFORM_MATCH=*) _pat=${_line#PLATFORM_MATCH=}; break ;;
+      esac
+    done < "$_p" 2>/dev/null
+    case "$_pat" in
+      \"*\") _pat=${_pat#\"}; _pat=${_pat%\"} ;;
+      \'*\') _pat=${_pat#\'}; _pat=${_pat%\'} ;;
+    esac
     [ -n "$_pat" ] || continue
     if printf '%s' "$_hint" | grep -Eq "$_pat" 2>/dev/null; then
       . "$_p"
+      _platform_cache_put "$_pf"
       return 0
     fi
   done
   . "$PLAT_DIR/generic.sh"
+  _platform_cache_put generic
   return 0
 }
 

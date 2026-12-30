@@ -6,14 +6,14 @@
 
 > **模块 id 仍为 `perf-sched`**（数据目录 `/data/adb/perf-sched`、模块目录 `/data/adb/modules/perf-sched`），旧版 `perf-sched` 可直接覆盖升级，无需卸载；`Fnn` 是 1.0 起的正式名称。
 
-一个用纯 `sh` 写的调度模块：**四个模式**（普通 / 省电 / 游戏 / 跑分）+ **屏幕刷新率与触控采样率调整**（各带独立开关）+ **轻量内存 vm 调度** + **应用独立模式管理（可按应用设「不接管线程」）** + **游戏模式线程亲和性（cpuset 分组 + 共享大核池 / 角色分层 / 尖峰识别 / Unity 引擎特征，兼容按线程名固定规则；实验性，默认关闭）** + **模块内置 WebUI 控制面板**。
+一个用纯 `sh` 写的调度模块：**四个模式**（普通 / 省电 / 游戏 / 跑分）+ **屏幕刷新率与触控采样率调整**（各带独立开关）+ **轻量内存 vm 调度** + **应用独立模式管理（可按应用设「不接管线程」）** + **游戏模式线程亲和性（cpuset 分组 + 两级分级：小核簇 vs 共享大核池 / 关键线程即时共享 / 未知 2s 观察 / 短窗尖峰补漏 / Unity 引擎特征，兼容按线程名固定规则；实验性，默认关闭）** + **模块内置 WebUI 控制面板**。
 CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写入设备节点，不检测、不委托、也不修改 fas-rs / Uperf / Scene 等外部管理器。
 > **适配范围**：已真机验证 **骁龙 4 Gen 1（SM4375，俗称 4g1）**。骁龙 4 系 **410 及以上**已全部覆盖——数字型号 **410 / 412（MSM8916）**、**415（MSM8929）**、**425（MSM8917）**、**427（MSM8920）**、**429（SDM429）**、**430（MSM8937）**、**435（MSM8940）**、**439（SDM439）**、**450（SDM450）**、**460（SM4250）**、**480（SM4350）**、**480+（SM4350-AC）**，Gen 型号 **4 Gen 1（SM4375，已真机验证）**、**4 Gen 2（SM4450）**、**4s Gen 2（SM4635）**、**4 Gen 4（SM4450-AF）**、**4 Gen 5（SM4850）**。骁龙 **6 系全部带 Gen 型号**也已覆盖——**6 Gen 1（SM6450）**、**6 Gen 3（SM6475）**、**6 Gen 4（SM6650，1+3+4 三集群）**、**6 Gen 5（SM6850）**、**6s 4G Gen 1（SM6115-AC）**、**6s 4G Gen 2（SM6225-AF）**、**6s Gen 3（SM6375）**、**6s Gen 4（SM6435-AA）**。除 4 Gen 1 外均为按公开规格预填（**尚未真机验证**，具体表现未知，属于先行适配，首次使用请先跑 `sched detect` 并自行评估风险）；高通未正式发布过 4 Gen 3，6 系也没有 6 Gen 2，6s Gen 1 / Gen 2 仅有 4G 版本（SM6115-AC / SM6225-AF）。其他骁龙 4 系 / 6 系机型尚未适配，刷入前请先确认自己的 SoC，不要直接用于不认识的机型。
 > 老平台（410 / 412 / 425 / 427 / 429 等单集群无独立大核的 SoC）会自动跳过 cpuset 分组与线程调度；没有 devfreq 的老 kgsl GPU 会自动改用 `min_gpuclk` / `max_gpuclk` 兜底；6 Gen 4（1+3+4）的中间集群与最高集群都按大核处理（CPU 调频、cpuset 与线程大核列表均包含中间 3×A720）。
 
 项目长期面向**骁龙 4 系 / 6 系（Adreno GPU + kgsl 驱动）**，首个适配并真机验证的是**骁龙 4 Gen 1（SM4375）**，现已预置骁龙 4 系 410 及以上全部型号与骁龙 6 系全部带 Gen 型号的平台描述（除 4 Gen 1 外未真机验证）；平台描述独立成文件，后续加新 SoC 只需要复制一个文件。
 
-> 当前版本 **v1.2.1**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **684 项断言**（`tests/run-tests.sh`）；页面在 v1.0.x 做过端到端交互验证，v1.1.0 的版本更新检查与 v1.2.0 的管理器内中英双语（含中文 / 英文 / 跟随系统非中文语言默认英文）已用无头浏览器验证；v1.2.1 的线程调度开关（默认关）、按应用「不接管线程」与 JSON 字段做了静态断言与 JSON 解析检查（尚未重新跑完整 E2E），
+> 当前版本 **v1.2.2**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **820 项断言**（`tests/run-tests.sh`）；页面在 v1.0.x 做过端到端交互验证，v1.1.0 的版本更新检查与 v1.2.0 的管理器内中英双语（含中文 / 英文 / 跟随系统非中文语言默认英文）已用无头浏览器验证；v1.2.1 的线程调度开关（默认关）、按应用「不接管线程」与 v1.2.2 的两级分级 / 观察 / 短窗尖峰 / GPU 490MHz / 手动编译窗口与 JSON 字段做了静态断言与 JSON 解析检查（尚未重新跑完整 E2E），
 > 还没有在真机上验证过——第一次上真机请先看「排障」一节。
 
 **适配 / 测试机型：红米 Note 12 5G（Redmi Note 12 5G）**
@@ -56,6 +56,22 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 - **线程自动选核已落地（v1.1.0）**；**下一阶段重点是屏幕专项：刷新率与触控采样率**（切换稳定性、实际生效率、更多机型节点适配）；类 fas-rs 的按负载 / 帧率动态调频仍在构思，未动工。
 - 骁龙 4 系 410 及以上已全部覆盖（目前仅 4 Gen 1 真机验证）；等待新增平台的真机反馈，并通过 `sched detect` 核对触控节点与频点表；GPU 频点、cpuset 核数与内存容量会先做自适应，减少逐机型写死。
 
+## v1.2.2 更新摘要
+
+- **线程策略改为“两级分级”，关键线程不再先审几秒、也不靠均值审核**（仅当前台 top-app；固定规则仍最优先；需内置线程开关开启，默认仍关）：
+  - **关键线程即时共享大核池**：`MAIN`（`tid==pid` / `MAIN_THREAD` / `MainThread` / `UnityMain` / `GameThread`）与 `RENDER`（`RenderThread` / `RHI*` / `Gfx*` / `UnityGfxDeviceW` / `GLThread` / `Vulkan*`）首次出现即进共享大核 `c3=[6,7]`（`c0`；三集群平台为全部非小核大核），不再先落小核、不参与观察审核、不等 pending 确认；每角色仍最多 1 个；
+  - **小核簇分两组（无中核，不再硬分三级）**：前台 `WORK`（Worker / Pool / Job.Worker / TaskGraph / Loading / Loader / FMOD / Choreograph 等）→ 小核前 4 核 `[0-3]`（mask `0xf`，`sched thread` 显示 `f`）；后台线程（非 top-app）与 `LOW`（HeapTaskDaemon / GC Thread / AudioTrack / AGC / binder / Bugly 等）→ 小核后 2 核 `[4-5]`（mask `30`）低优；`LOW` 即使峰值/唤醒再高也不升大核（不 kill、不改 nice）；小核不足 5 个的平台后台组退回全部小核；
+  - **未知线程观察期 2s（每 250ms 采样）**：`UNKNOWN`（top-app、未命中规则）首次出现先在观察期不写 affinity（放任内核调度），每 250ms 读一次 ticks 与上下文切换次数；2s 后峰值 ≥ `THREAD_OBS_PEAK_PCT`（默认 60%）或均值 ≥ `THREAD_OBS_AVG_PCT`（默认 30%）→ 共享大核池；否则前台小核 `[0-3]`；短命线程观察期内退出不处理；已分类线程不重审，只有 comm 变化或 tid 重启（ticks 回绕）才重新观察；分类结果存 `state/thread_obs`；
+  - **短时尖峰补漏改为 500ms 短窗峰值 / 唤醒**：`WORK` 与已分类 small 的 `UNKNOWN` 每轮做一次短窗采样（`THREAD_SAMPLE_MS=500`），`peak >= THREAD_SPIKE_PCT`（默认 60%）或窗口唤醒次数 `>= THREAD_SPIKE_WAKE`（默认 20）→ 连续 `THREAD_SPIKE_WINDOWS`（默认 1，单窗即生效）后临时进共享大核；名额 `THREAD_DYN_MAX`（默认 1，Unity 特征游戏自动 2）；冷却 `THREAD_MIGRATE_MIN`（默认 3s，建议 3~5s）；连续 `THREAD_DYN_DOWN_WINDOWS`（默认 2）窗低载且冷却到期才回落；不再使用旧的 3 窗均值路径；已分类 big 的 UNKNOWN 不受回落影响；
+  - **游戏模式 GPU 下限 490MHz**：`GPU_MIN_MHZ=490`（显式优先于 70% 百分比；SM4375 落到 490MHz 档，没有精确档的机型自动取不低于 490 的最近档），上限仍 `GPU_MAX_PCT=100`（700MHz，保守不超频）；
+  - 新增配置：`THREAD_SAMPLE_MS`、`THREAD_OBSERVE_MS`、`THREAD_OBS_SAMPLE_MS`、`THREAD_OBS_PEAK_PCT`、`THREAD_OBS_AVG_PCT`、`THREAD_SPIKE_WAKE`；`THREAD_SPIKE_WINDOWS` 默认改为 1；`state/thread_obs` 在离桌 / 切目标 / `sched restore` / 线程关闭时清理；
+  - **手动编译窗口（默认关、不自动触发，针对游戏内「编译着色器」慢）**：新增 `sched compile [on [秒]|off|status]` 与 WebUI 线程卡片按钮（开启 / 结束）；窗口内（默认 300s，可配 `THREAD_COMPILE_MAX_MS`）把 top-app 非 `LOW` 线程（`WORK` / 未知 worker）临时放开全核 `[0-7]`，`MAIN` / `RENDER` 仍共享大核池，`LOW` / 后台仍小核 `[4-5]`，`threads.conf` 固定规则仍最优先，窗口内跳过未知观察与短窗采样；连续低载（`<THREAD_COMPILE_EXIT_CORES` 默认 1 核 × `THREAD_COMPILE_EXIT_WINDOWS` 默认 5 轮）或到点自动退出，离开目标 / 切目标 / 关闭线程 / `sched restore` 清理；仅在内置线程调度开启且自动选核模式下可用；状态存 `state/thread_compile`（`目标包|开始|截止|低载计数`），`sched json` 的 `thread.compile` 为对象或 `null`；
+  - **平台探测缓存与交互提速（不改策略）**：`detect_platform` 结果缓存到 `state/platform.cache`（`版本|平台文件名`），`mode` 等写操作与守护进程启动时预热；`sched json` 只读读取缓存、不写；`sched detect` 始终绕过缓存按当前硬件重新探测；逐文件匹配改为单次 shell 读取 `PLATFORM_MATCH`（去掉每文件 3 个外部进程）。模拟环境实测 `sched json` 从 ~0.09s 降到 ~0.02s、模式切换从 ~0.28s 降到 ~0.13s；
+  - **WebUI 首屏不再等前台识别**：打开页面先显示状态，`dumpsys` 前台识别改为后台执行后再静默刷新一次；清理 3 个旧三级分级时代的死函数（`thread_is_render` / `thread_list_remove` / `thread_alloc_core`）；
+  - **修复共用代号 `holi` 导致 SM4375 被误判为 SM4350**：`holi` 从 `sm4350.sh` 的匹配串移到 `sm4375.sh`（与 SM4375 共用该代号的机型在只上报 `holi` 时落到已验证的 SM4375 配置；明确上报 `sm4350` / `snapdragon 480` / `sm4350-ac` 的仍优先命中 480 / 480+ 文件）；
+  - 同步更新 WebUI 文案、`sched` 帮助、README / README_EN；
+- 版本号 **v1.2.2 / versionCode 25**；WebUI 反馈卡片更新为 `Fnn v1.2.2`；回归测试 **820 项断言**全部通过（新增：关键线程即时共享、未知 2s 观察（峰值 / 均值 / 短命 gone）、已分类不重审、comm 变化与 tid 重启重审、500ms 短窗峰值 / 唤醒触发与低载回落、LOW 高尖峰不升大核、尖峰 2 名额上限、`state/thread_obs` 清理、GPU 显式 490MHz 档位、平台缓存（mode 写 / json 只读 / 旧版本失效 / detect 绕过）、holi 共用代号匹配与静态检查）。
+
 ## v1.2.1 更新摘要
 
 - **内置线程调度改为实验性功能，出厂默认关闭**（`THREAD_ENGINE_ENABLED=0`）：
@@ -78,7 +94,7 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
   - 头部新增语言按钮（中文模式显示「EN」，英文模式显示「中文」），状态页新增「语言 / Language」卡片（简体中文 / English），点击立即切换并记住选择（`localStorage` 的 `fnn_lang`）；
   - 首次打开跟随系统语言：非中文系统默认英文（`en-US`、`fr-FR` 等），中文系统默认中文；页面文案、提示、toast、确认框、动态状态行、平台名与「未真机验证」标注全部双语；
   - 测试与反馈卡片版本号更新为 `Fnn v1.2.0`；
-- **补全骁龙 4 系 410 及以上平台（均按公开规格预填，未真机验证）**：新增 12 个平台文件——`msm8916.sh`（410 / 412）、`msm8929.sh`（415，兼容 `msm8939` 代号）、`msm8917.sh`（425）、`msm8920.sh`（427）、`sdm429.sh`（429）、`msm8937.sh`（430）、`msm8940.sh`（435）、`sdm439.sh`（439）、`sdm450.sh`（450）、`sm4250.sh`（460，`atoll`）、`sm4350.sh`（480，`holi`）、`sm4350-ac.sh`（480+，`SM4350-AC`，且不会误判成 480）；连同已有的 4 Gen 1/2/4s Gen 2/4 Gen 4/4 Gen 5，骁龙 4 系 410 及以上全部覆盖；
+- **补全骁龙 4 系 410 及以上平台（均按公开规格预填，未真机验证）**：新增 12 个平台文件——`msm8916.sh`（410 / 412）、`msm8929.sh`（415，兼容 `msm8939` 代号）、`msm8917.sh`（425）、`msm8920.sh`（427）、`sdm429.sh`（429）、`msm8937.sh`（430）、`msm8940.sh`（435）、`sdm439.sh`（439）、`sdm450.sh`（450）、`sm4250.sh`（460，`atoll`）、`sm4350.sh`（480）、`sm4350-ac.sh`（480+，`SM4350-AC`，且不会误判成 480）；连同已有的 4 Gen 1/2/4s Gen 2/4 Gen 4/4 Gen 5，骁龙 4 系 410 及以上全部覆盖；
 - **补全骁龙 6 系全部带 Gen 型号（均按公开规格预填，未真机验证）**：新增 7 个平台文件——`sm6450.sh`（6 Gen 1，4+4，Adreno 710）、`sm6475.sh`（6 Gen 3，4+4，Adreno 710）、`sm6650.sh`（6 Gen 4，1×A720@2.3 + 3×A720@2.2 + 4×A520@1.8 三集群，Adreno 810）、`sm6115.sh`（6s 4G Gen 1，4×A73 + 4×A53，Adreno 610，同 SM6115 / 骁龙 662）、`sm6225.sh`（6s 4G Gen 2，4×A73@2.9 + 4×A53@1.9，Adreno 610，同 SM6225）、`sm6375.sh`（6s Gen 3，2×A78 + 6×A55，Adreno 619）、`sm6435.sh`（6s Gen 4，4×A78@2.4 + 4×A55@1.8，Adreno 710）；加上已有的 `sm6850.sh`（6 Gen 5），骁龙 6 系带 Gen 型号全部覆盖（6 系无 6 Gen 2，6s Gen 1 / Gen 2 仅 4G）；
 - **多集群支持**：`apply_cpu_role` 现在会把最低频集群当小核，其余所有集群（含 6 Gen 4 的中间 3×A720 与最高 1×A720）都套用大核参数；`cpuset_clusters` 把所有非小核集群并入大核列表，cpuset 分组与线程调度的大核掩码 / 主核映射自动覆盖中间集群；
 - **老平台自动降级**：
@@ -242,15 +258,15 @@ Fnn/
 │   ├── touch.sh           # 触控采样率节点
 │   ├── mem.sh             # 轻量内存 vm 调度（容量/颗粒/zram 展示 + 6 个 vm 参数）
 │   ├── cpuset.sh          # 线程亲和性（cpuset 分组绑定 CPU + 基线恢复）
-│   ├── threads.sh         # 线程调度（角色分层 + 动态补漏 + top-app 门控 + 确认换绑 + 固定规则兼容）
+│   ├── threads.sh         # 线程调度（两级分级：关键线程即时共享大核 + 小核分组 + 未知 2s 观察 + 短窗尖峰补漏 + 固定规则兼容）
 │   ├── app.sh             # 应用独立模式：前台识别、规则匹配、自动切/恢复、sched app
 │   ├── web.sh             # sched json：收集只读状态并交给 web.awk
 │   ├── web.awk            # 单进程计算频点并输出 JSON（避免上百次 fork）
 │   └── mode.sh            # 模式加载、apply 流程、各 CLI 子命令
 ├── platforms/
-│   ├── sm4375.sh          # 骁龙 4 Gen 1 / 红米 Note 12 5G：拓扑、触控候选节点（已真机验证）
+│   ├── sm4375.sh          # 骁龙 4 Gen 1（SM4375 / holi，共用代号）/ 红米 Note 12 5G：拓扑、触控候选节点（已真机验证）
 │   ├── sm4250.sh          # 骁龙 460（SM4250 / atoll）：按公开规格预填（未真机验证）
-│   ├── sm4350.sh          # 骁龙 480（SM4350 / holi）：按公开规格预填（未真机验证）
+│   ├── sm4350.sh          # 骁龙 480（SM4350）：按公开规格预填（未真机验证）
 │   ├── sm4350-ac.sh       # 骁龙 480+（SM4350-AC）：按公开规格预填（未真机验证）
 │   ├── sm4450.sh          # 骁龙 4 Gen 2（SM4450）：按公开规格预填（未真机验证）
 │   ├── sm4450-af.sh       # 骁龙 4 Gen 4（SM4450-AF）：按公开规格预填（未真机验证）
@@ -297,7 +313,7 @@ Fnn/
 ### 方式 A：Magisk 刷入（推荐）
 
 1. 手机已 Root 并装好 Magisk / KernelSU / APatch；
-2. 把 `dist/Fnn-v1.2.1.zip` 刷入，重启；
+2. 把 `dist/Fnn-v1.2.2.zip` 刷入，重启；
 3. 开机会自动 `init`（抓基线）+ 进入 `normal` 模式 + 拉起守护进程；
 4. **打开控制面板**：KernelSU / APatch 在模块页点「打开 / 操作」即可进 WebUI；原生 Magisk 没有自带 WebView，
    用 KsuWebUI 或 MMRL 选中本模块打开同一个页面（详见下文「内置 WebUI 控制面板」）；
@@ -330,6 +346,7 @@ sched app [list|scan [--force]|set <包名> <模式>|nothread <包名> on|off|de
 sched mem                                            # 内存容量 / 颗粒 / zram / 当前 vm 参数
 sched status                                         # 状态摘要
 sched thread [status|apply|on|off]                   # 线程调度：查看 / 手动触发一轮 / 开关内置线程调度（默认关，实验性）
+sched compile [on [秒]|off|status]                    # 手动编译窗口（默认关，默认 300s）：窗口内 WORK/未知全核、LOW 仍小核（需线程调度开启）
 sched json                                           # 输出完整状态 JSON（只读，供内置 WebUI 使用）
 sched detect                                         # 探测：平台 / CPU / GPU / 显示模式 / 触控节点 / 内存
 sched restore                                        # 恢复到首次运行前的基线（含 cpuset 与线程亲和性）
@@ -352,13 +369,13 @@ sched daemon                                         # 前台跑守护（调试�
 | schedutil hispeed | 系统默认 | 50% 档 | 100% 档 | — |
 | schedutil boost | 系统默认 | 0 | 1 | — |
 | GPU governor | msm-adreno-tz | msm-adreno-tz | msm-adreno-tz | performance |
-| GPU min ~ max | 400 ~ 700 MHz（显式目标，两档都精确命中） | 305 ~ 410 MHz（显式目标） | 70% ~ 100%（590 ~ 700 MHz，下限抬高、上限不变） | 100% 锁满（700 MHz） |
+| GPU min ~ max | 400 ~ 700 MHz（显式目标，两档都精确命中） | 305 ~ 410 MHz（显式目标） | 490 ~ 700 MHz（显式 `GPU_MIN_MHZ=490`，无精确档时取不低于 490 的最近档；上限仍 100%） | 100% 锁满（700 MHz） |
 | adrenoboost | 0 | 0 | 2 | 3 |
 | GPU force_clk_on 等 | 0 | 0 | 0 | 1 |
 | 刷新率 | max（最高可用，如 120Hz） | 60Hz | max | max |
 | 触控采样率 | normal（默认值） | normal（默认值） | max（最高） | max（最高） |
 | 内存 vm | 全部保持系统默认 | 全部保持系统默认 | swappiness 60；dirty_ratio 15 / dirty_background_ratio 5；回写 300cs / 过期 2000cs；vfs_cache_pressure 120 | swappiness 20；dirty_ratio 10 / dirty_background_ratio 3；回写 200cs / 过期 1000cs；vfs_cache_pressure 150 |
-| 线程亲和性 | 游戏模式下**内置线程调度默认关闭**（实验性；需 `sched thread on` 或 WebUI 开关开启）：开启后针对当前前台 App 的 top-app 线程，MAIN 主线程 / RENDER 渲染线程**共享大核池** `c0=[6,7]`（每角色最多 1 个）；WORK/LOW/UNKNOWN 默认小核；UNKNOWN/WORK 连续高占用（3 窗均值≥35%）或连续短时尖峰（2 窗≥60%）才升共享大核 c3（默认最多 1 个，Unity 引擎特征游戏放宽到 2 个）；大核归属连续 2 轮确认才换绑；`threads.conf` 命中的线程（默认 COD 的 `UnityMain` → 大核 7、`UnityGfxDeviceW` → 大核 6、`binder:*` 全核、其余 → 小核）仍按固定规则优先；同时 `top-app` 放开为 `0-7`；对设为「不接管线程」的应用释放全部绑定，线程交还系统；关闭内置线程或无法探测大小核时回退 cpuset 分组 / 恢复基线；其他模式恢复基线 |
+| 线程亲和性 | 游戏模式下**内置线程调度默认关闭**（实验性；需 `sched thread on` 或 WebUI 开关开启）：开启后针对当前前台 App 的 top-app 线程，两级分级（小核簇 vs 共享大核 `c0=[6,7]`，无中核）；MAIN/RENDER 关键线程**即时共享大核**（每角色最多 1 个）；前台 WORK 落小核 `[0-3]`（`f`），后台/LOW（GC/音频/AGC/binder）落小核 `[4-5]`（`30`）且不升大核；UNKNOWN 观察 2s（250ms 采样，峰值≥60% 或均值≥30%）后分类、已分类不重审；WORK/UNKNOWN-small 按 500ms 短窗尖峰（峰值≥60% 或唤醒≥20）临时升共享大核（默认 1 个，Unity 特征 2 个，冷却 3s，低载 2 窗回落）；`threads.conf` 命中规则仍最优先；`top-app` 放开为 `0-7`；设为「不接管线程」的应用释放全部绑定；关闭 / 无大小核时回退基线；其他模式恢复基线 |
 | 自动回退 | — | — | — | 600 秒后回 normal |
 
 **线程亲和性（cpuset，仅 gaming）配置**（`profiles/gaming.conf`）：
@@ -386,41 +403,42 @@ CPUSET_RESTRICTED="little:4-5"
 # gaming.conf
 # 总开关在 conf/sched.conf 或 state/thread_engine（默认关，sched thread on 开启）
 THREAD_ENABLED=1
-THREAD_MODE="auto"          # auto=共享大核池+角色分层+尖峰识别；rules=完全按线程名固定规则（v1.0.x 行为）
+THREAD_MODE="auto"          # auto=两级分级（小核簇 vs 共享大核池）；rules=完全按线程名固定规则（v1.0.x 行为）
 THREAD_RULES_FILE="threads.conf"   # 固定规则文件；auto 下设为空或 none 可纯自动选核
-THREAD_CONFIRM_ROUNDS=2     # 大核归属变化连续确认轮数（每轮约 1 秒）
+THREAD_CONFIRM_ROUNDS=1     # 兼容保留（v1.2.2 起关键线程即时绑定、不再等待确认）
 THREAD_RENDER_GUARD=1       # RENDER 角色（渲染线程）共享大核；0 = 关闭
-# 动态补漏（未命中规则且角色=UNKNOWN/WORK 的前台 top-app 线程）
-THREAD_DYN_WINDOWS=3        # 连续高占用窗口数（1s/窗）
-THREAD_DYN_WIN_PCT=25       # 单窗口最低占用（低于此值窗口计数清零）
-THREAD_DYN_AVG_PCT=35       # 窗口平均占用门槛
-THREAD_SPIKE_PCT=60         # 短时尖峰门槛：单窗 raw>=此值计为尖峰
-THREAD_SPIKE_WINDOWS=2      # 连续尖峰窗口数 → 临时升共享大核（带冷却、低负载回落）
-THREAD_DYN_DOWN_PCT=10      # 低于此值计为低占用
-THREAD_DYN_DOWN_WINDOWS=2   # 连续低占用窗口数 → 收回共享大核
-THREAD_MIGRATE_MIN=3        # 每线程换绑最小间隔（秒）
-THREAD_DYN_MAX=1            # 同时允许动态升共享大核的线程数（1~2；Unity 游戏放宽到 2）
-# THREAD_TOP_N / THREAD_ACTIVE_PCT：v1.1.0 旧参数，兼容保留，auto 不再按名额竞争
-
-# profiles/threads.conf（默认内置使命召唤手游固定规则；自动模式下优先于角色/动态）
-com.tencent.tmgp.cod{UnityMain}=7          # 主线程独占大核 7 → 80
-com.tencent.tmgp.cod{UnityGfxDeviceW}=6    # 渲染设备线程独占大核 6 → 40
-com.tencent.tmgp.cod{binder:*}=all         # Binder 通信保持全核 → ff
-com.tencent.tmgp.cod=little                # 其余线程落小核 0-5 → 3f
+# 短窗采样与未知观察（前台 top-app、未命中规则）
+THREAD_SAMPLE_MS=500        # 短窗峰值/唤醒采样窗口（250~500ms）
+THREAD_OBSERVE_MS=2000      # 未知线程观察期（ms）
+THREAD_OBS_SAMPLE_MS=250    # 观察期子采样（ms）
+THREAD_OBS_PEAK_PCT=60      # 观察期峰值门槛（%）
+THREAD_OBS_AVG_PCT=30       # 观察期均值门槛（%）
+THREAD_SPIKE_PCT=60         # 短窗峰值门槛（%）
+THREAD_SPIKE_WAKE=20        # 短窗唤醒/上下文切换次数门槛（每采样窗）
+THREAD_SPIKE_WINDOWS=1      # 连续尖峰窗口数（1 = 单窗生效）
+THREAD_DYN_DOWN_PCT=10      # 低载判定（%）
+THREAD_DYN_DOWN_WINDOWS=2   # 连续低载窗口数 → 回落小核
+THREAD_MIGRATE_MIN=3        # 每线程换绑最小间隔（秒，冷却 3~5s）
+THREAD_DYN_MAX=1            # 临时尖峰名额上限（1~2；Unity 游戏自动 2）
+# 手动编译窗口（sched compile on [秒] / off；默认关、不自动触发）
+THREAD_COMPILE_MAX_MS=300000 # 编译窗口最长持续时间（ms，默认 300s）
+THREAD_COMPILE_EXIT_CORES=1  # 低载退出阈值（核，非 LOW 线程占用合计）
+THREAD_COMPILE_EXIT_WINDOWS=5 # 连续低载轮数（约 5s）→ 提前退出
 ```
 
-- **自动选核（`THREAD_MODE=auto`，v1.2.1 通用共享池；需总开关开启）**：
-  - 目标只取**当前前台 App**（`dumpsys activity / window` 识别，桌面、`SystemUI`、设置等系统界面不作为目标）；没有可调度目标时释放全部线程绑定并清理采样；
-  - **cgroup 门控**：逐线程读 `/proc/<pid>/task/<tid>/cgroup`（回退 `/proc/<pid>/cgroup`），逐行精确匹配 `:/top-app` 或 `:/top-app/…`（`/top-app2` 不算）；只有 top-app 线程能上大核 / 走动态；cgroup 不可读时退回 `oom_score_adj <= 0` 视为前台，再不可读按允许处理；非 top-app 线程一律小核；
-  - **角色分层**（按线程名，不绑 App 名）：`MAIN`（`tid==pid` 主线程 / `MAIN_THREAD` / `UnityMain` / `GameThread`）与 `RENDER`（`RenderThread` / `RHIThread` / `UnityGfxDeviceW` / `GLThread` / `Vulkan*` / `Gfx*` / `Render*`）**共享大核池** `c3`（SM4375 为 `6-7` = `c0`；三集群平台为所有非小核大核，如 `4-7` = `f0`），不再独占单核 6/7；每角色最多 1 个；`WORK`（Worker/Pool/Job.Worker/TaskGraph/Loading/Async/Download/IO…）、`LOW`（HeapTaskDaemon/Jit/Finalizer/ReferenceQueue/AudioTrack/FastMixer/AudioOut/AAudio/AGC/binder/Bugly）与 `UNKNOWN` 默认小核 `0-5`（`3f`）；`LOW` 只落小核，不 kill / 不改 nice / 不迁 cgroup；
-  - **动态补漏**：处理未命中规则、角色 `UNKNOWN` / `WORK`、cgroup 为 top-app 的线程。每 1 秒一轮读 `/proc/<pid>/task/*/stat` 的 `utime+stime` 增量，与 `/proc/stat` 总 tick 增量换算为单轮原始占用 `raw`（单核百分比，100% = 占满一个核；`/proc/stat` 不可读时退回时间戳 × HZ 估算）；
-    - 常规路径（仅 `UNKNOWN`）：连续 `THREAD_DYN_WINDOWS` 个窗口 `raw >= 25%` 且窗口均值 `>= 35%` 成为候选；
-    - 尖峰路径（`UNKNOWN` / `WORK`）：连续 `THREAD_SPIKE_WINDOWS`（默认 2）个窗口 `raw >= THREAD_SPIKE_PCT`（默认 60%）即成为候选，不再只靠均值门槛；
-    - 候选按分数排序升共享大核 `c3`，同时最多 `THREAD_DYN_MAX`（默认 1，可配 1~2；**Unity 引擎特征**游戏自动放宽到 2）；按线程名出现 `UnityMain` / `UnityGfxDeviceW` / `FMOD` / `Job.Worker` / `UnityChoreograph` 等特征识别（不按包名）；已升者 `raw < 10%` 连续 `THREAD_DYN_DOWN_WINDOWS`（默认 2）窗且距上次换绑 `>= THREAD_MIGRATE_MIN`（默认 3 秒）才收回；
-  - **规则优先**：`threads.conf` 命中的线程立即按规则绑定，规则独占的大核不再分给角色 / 动态线程（规则为共享大核时预留整组大核）；默认 COD 命中内置规则整套固定分配，其他没有规则的 App 走角色 + 动态；
-  - **迟滞**：非规则大核归属（排序后的 `tid:mask` 集合）变化时先写入 `state/thread_pending`（`轮数|归属`），连续 `THREAD_CONFIRM_ROUNDS`（默认 2，约 2 秒）一致才真正换绑；期间旧的大核线程保持，新出现的线程先落小核；线程名（comm）变化会重置动态窗口计数；
-  - 守护进程内前台识别结果缓存 4 秒（`state/thread_fg`）；切桌面 / 离开目标 App、线程退出时恢复全核并清理采样 / 待确认；
-  - 大核池启用前校验大核顺序为数值降序；`sched thread` 会打印 `大核共享池: CPU 7 6 (mask c0)` 便于核对（三集群平台会列出全部大核与对应掩码），并显示 Unity 引擎特征；
+
+- **自动选核（`THREAD_MODE=auto`，v1.2.2 两级分级：小核簇 vs 共享大核池；需总开关开启）**：
+  - 目标只取**当前前台 App**（桌面、`SystemUI`、设置等系统界面不作为目标）；没有可调度目标时释放全部线程绑定并清理采样/观察记录；
+  - **cgroup 门控**：逐线程读 `/proc/<pid>/task/<tid>/cgroup`（回退 `/proc/<pid>/cgroup`），逐行精确匹配 `:/top-app` 或 `:/top-app/…`（`/top-app2` 不算）；只有 top-app 线程能上大核 / 参与观察与尖峰；cgroup 不可读时退回 `oom_score_adj <= 0`，再不可读按允许处理；非 top-app 线程一律后台小核 `[4-5]`（`30`）；
+  - **关键线程即时共享大核**：`MAIN`（`tid==pid` / `MAIN_THREAD` / `MainThread` / `UnityMain` / `GameThread`）与 `RENDER`（`RenderThread` / `RHI*` / `*RHIThread*` / `Gfx*` / `*GfxDevice*` / `UnityGfxDeviceW` / `GLThread*` / `Vulkan*`）共享大核 `c3`（SM4375 `6-7` = `c0`；三集群平台为全部非小核大核，如 `4-7` = `f0`），不再独占单核 6/7；首次出现即时绑定、不参与观察、不等确认；每角色最多 1 个（优先保留已在大核的，否则取平滑占用最高者）；
+  - **小核分组**：前台 `WORK`（Worker / Pool / Job.Worker / TaskGraph / Loading / Loader / Async / Download / IO / FMOD / Choreograph）落小核前 4 核 `[0-3]`（mask `f`）；非 top-app 与 `LOW`（HeapTaskDaemon / GC Thread / Jit / Finalizer / ReferenceQueue / AudioTrack / FastMixer / AudioOut / AAudio / AGC / binder / Bugly）落后台小核 `[4-5]`（mask `30`）低优且永不升大核（不 kill / 不改 nice / 不迁 cgroup）；小核少于 5 个的平台后台组退回全部小核；
+  - **未知线程观察**：`UNKNOWN`（top-app、未命中规则）首次出现先放任内核调度（观察期不写 affinity），观察 `THREAD_OBSERVE_MS`（默认 2000ms），每 `THREAD_OBS_SAMPLE_MS`（默认 250ms）读一次 ticks 与 `/proc/<pid>/task/<tid>/status` 的上下文切换次数；峰值 ≥ `THREAD_OBS_PEAK_PCT`（60%）或均值 ≥ `THREAD_OBS_AVG_PCT`（30%）→ 共享大核，否则前台小核 `[0-3]`；短命线程观察期内消失不处理；分类结果存 `state/thread_obs`（每行 `tid|comm|big/small`）；已分类线程不重审（均值再高也不重审），只有 comm 变化或 tid 重启（ticks 回绕）才重新观察；
+  - **短窗尖峰补漏**：`WORK` 与已分类 small 的 `UNKNOWN` 每轮做一次 `THREAD_SAMPLE_MS`（默认 500ms）短窗采样（ticks 与上下文切换次数），窗口峰值 ≥ `THREAD_SPIKE_PCT`（60%）或唤醒 ≥ `THREAD_SPIKE_WAKE`（20）连续 `THREAD_SPIKE_WINDOWS`（默认 1 窗，单窗即生效）后成为候选；候选按分数（峰值×100+唤醒，同分取小 tid）取 `THREAD_DYN_MAX`（默认 1，**Unity 引擎特征**自动放宽到 2），临时升共享大核；冷却 `THREAD_MIGRATE_MIN`（默认 3s，建议 3~5s）；已临时升的线程连续 `THREAD_DYN_DOWN_WINDOWS`（默认 2）窗低载（峰值 < `THREAD_DYN_DOWN_PCT` 且唤醒低于门槛）且冷却到期才回落小核；临时状态用 `thread_sample` 的 `up` 字段（1=临时）跟踪，观察分类 big 的线程不受它影响；
+  - **Unity 引擎特征**：线程名出现 `UnityMain` / `UnityGfxDeviceW` / `FMOD` / `Job.Worker` / `Choreograph` 等即识别（不按包名枚举）；Unity 游戏临时尖峰名额放宽到 2；`sched thread` 显示 `引擎特征: Unity（游戏共享池 c3，动态上限 2）`；
+  - **手动编译窗口（v1.2.2，默认关）**：`sched compile on [秒]`（默认 300s）/ `off` / `status`，或 WebUI 线程卡片「开启编译窗口」「结束窗口」。窗口有效期内对当前目标包：top-app 非 `LOW` 线程（`WORK` / 未知）→ 全核 `ff`（`[0-7]`），`MAIN` / `RENDER` 保持共享大核 `c0`，`LOW` / 后台线程保持 `[4-5]`（`30`），规则文件规则最优先；窗口内跳过未知 2s 观察与短窗采样，新未知线程也直接全核。开启后前 5s 为宽限；之后连续 5 轮非 LOW 占用合计 `<1 核` 或到达截止时间即自动退出，恢复两级分级；窗口状态存 `state/thread_compile`（`pkg|start|until|lowcnt`），目标切换 / 离桌 / `nothread` / 线程关闭 / `sched restore` 清理；仅支持 `THREAD_MODE=auto` 且内置线程调度开启；
+  - **规则优先**：`threads.conf` 命中的线程始终按规则绑定（规则为共享大核时预留整组大核），不参与观察 / 尖峰改写；
+  - 守护进程内前台识别结果缓存 4 秒（`state/thread_fg`）；切桌面 / 离开目标 App、线程退出时恢复全核并清理采样 / 观察 / pending / 应用记录；观察期与短窗采样在守护进程轮询内同步完成（首次出现未知线程时该轮约多 2s，其余每轮约多 0.5s）；
+  - `sched thread` 显示两级分级参数、`大核共享池: CPU 7 6 (mask c0)`、`小核分组: 前台工作 CPU 0 1 2 3 (mask f) · 后台/低优 CPU 4 5 (mask 30)`、引擎特征、前台、目标进程、已绑定线程与平滑占用前 5；
 - **固定规则模式（`THREAD_MODE=rules`，兼容 v1.0.x）**：
   - 语法：`包名{线程名}=核心表达式` 是线程级规则；`包名=核心表达式` 是该包其他线程的默认规则。线程名可用 `*` / `?` 通配（如 `Unity*`、`binder:*`），线程级规则优先于包默认规则；
   - 目标为规则里的包（不要求前台），扫描这些包的进程后逐个线程匹配；
@@ -585,10 +603,10 @@ sched app fg                            # 立即识别一次前台应用并更�
 
 ### 页面能做什么
 
-- **调度**：四模式分段切换（普通 / 省电 / 游戏 / 跑分，跑分页签内带剩余秒数倒计时）；**「内置线程调度」卡片与开关**（实验性、默认关闭；开启由 Fnn 写 cpuset + 绑线程；关闭后不写 cpuset、不绑线程，可接外部 fas-rs / Uperf / Scene 线程模块，勿与外部 CPU 频率调度同开）；小核 / 大核 / GPU 当前频率区间进度条（按模式配置与设备实际频点绘制）；游戏模式下说明文字附带线程亲和性分配（前台重负载 → 大核、前台 → 小核 0-3、后台 → 小核 4-5；线程调度启用时追加自动选核 / 固定规则条数；关闭内置线程调度时提示交给外部模块）；内存微调 6 个 vm 值（底部「内置调度」说明与「应用独立模式」入口卡片已在 v1.1.2 移除，入口改走底部标签栏）；
+- **调度**：四模式分段切换（普通 / 省电 / 游戏 / 跑分，跑分页签内带剩余秒数倒计时）；**「内置线程调度」卡片与开关**（实验性、默认关闭；开启由 Fnn 写 cpuset + 绑线程；关闭后不写 cpuset、不绑线程，可接外部 fas-rs / Uperf / Scene 线程模块，勿与外部 CPU 频率调度同开）；线程卡片下方有**「开启编译窗口 / 结束窗口」**按钮与状态行（手动开启默认 300s，窗口内工作线程全核、LOW 仍小核；线程调度关闭时禁用开启）；小核 / 大核 / GPU 当前频率区间进度条（按模式配置与设备实际频点绘制）；游戏模式下说明文字附带线程亲和性分配（前台重负载 → 大核、前台 → 小核 0-3、后台 → 小核 4-5；线程调度启用时追加自动选核 / 固定规则条数；关闭内置线程调度时提示交给外部模块）；内存微调 6 个 vm 值（底部「内置调度」说明与「应用独立模式」入口卡片已在 v1.1.2 移除，入口改走底部标签栏）；
 - **显示**：刷新率总开关 + 档位胶囊（`max` / `auto` / 设备实际检测到的每个 fps 档），触控采样率总开关 + `max` / `normal`；关闭时胶囊自动置灰；
 - **应用**：应用独立模式总开关、当前前台（显示应用名 + 包名）与接管状态（可手动刷新）；用户应用卡片（进入时自动扫描 / 「重新扫描」、按应用名或包名搜索）列出所有用户层应用，每行显示应用名、包名与模式，含两个下拉：模式 `普通 / 省电 / 游戏 / 跑分` 与线程策略 `线程接管 / 不接管线程`，默认普通 + 接管线程，选中即保存规则；下方可手动输入包名添加（包名 + 模式，回车也可提交）、「全部重置为普通」（二次确认）；
-- **状态**：设备/模式/守护摘要（含「调度引擎: 内置」与「线程亲和性」当前 cpuset 值、「线程调度」模式 / 目标前台 / 固定规则或绑定数量；关闭内置线程调度时显示「已关闭（使用外部线程模块）」）、版本更新检查、运行日志尾部、恢复基线（二次确认）、**语言切换（简体中文 / English）**、测试与反馈（邮箱，版本标 `Fnn v1.2.1`）。
+- **状态**：设备/模式/守护摘要（含「调度引擎: 内置」与「线程亲和性」当前 cpuset 值、「线程调度」模式 / 目标前台 / 固定规则或绑定数量；关闭内置线程调度时显示「已关闭（使用外部线程模块）」）、版本更新检查、运行日志尾部、恢复基线（二次确认）、**语言切换（简体中文 / English）**、测试与反馈（邮箱，版本标 `Fnn v1.2.2`）。
 
 ### 实现方式与安全
 
@@ -632,15 +650,24 @@ sched app fg                            # 立即识别一次前台应用并更�
 | `THREAD_RULES_FILE` | 固定规则文件，默认 `threads.conf`（先找 `conf/threads.conf`，再找 `profiles/threads.conf`），也可填绝对路径；auto 模式下设为 `none` / 空 = 纯自动选核 |
 | `THREAD_TOP_N` | v1.1.0 旧参数，兼容保留；auto 不再按名额竞争 |
 | `THREAD_ACTIVE_PCT` | v1.1.0 旧参数，兼容保留；由动态参数取代 |
-| `THREAD_CONFIRM_ROUNDS` | 大核归属变化确认轮数，默认 2（每轮约 1 秒，连续一致才换绑） |
-| `THREAD_RENDER_GUARD` | RENDER 角色（渲染线程）保留次高大核，默认 1；0 = 关闭 |
-| `THREAD_DYN_WINDOWS` | 动态补漏：连续高占用窗口数，默认 3（1s/窗） |
-| `THREAD_DYN_WIN_PCT` | 动态补漏：单窗最低占用（%），默认 25；低于此值窗口计数清零 |
-| `THREAD_DYN_AVG_PCT` | 动态补漏：窗口平均占用门槛（%），默认 35 |
-| `THREAD_DYN_DOWN_PCT` | 动态补漏：低占用判定（%），默认 10 |
-| `THREAD_DYN_DOWN_WINDOWS` | 动态补漏：连续低占用窗口数后收回共享大核，默认 2 |
-| `THREAD_MIGRATE_MIN` | 同线程换绑最小间隔（秒），默认 3 |
-| `THREAD_DYN_MAX` | 同时允许动态升共享大核的线程数上限，默认 1 |
+| `THREAD_CONFIRM_ROUNDS` | 兼容保留（v1.2.2 起关键线程即时绑定、观察 / 尖峰即时生效，不再等待 pending 确认） |
+| `THREAD_RENDER_GUARD` | RENDER 角色（渲染线程）共享大核，默认 1；0 = 关闭 |
+| `THREAD_SAMPLE_MS` | 短窗采样窗口（毫秒），默认 500（可配 100~1000，建议 250~500） |
+| `THREAD_OBSERVE_MS` | 未知线程观察期（毫秒），默认 2000 |
+| `THREAD_OBS_SAMPLE_MS` | 观察期子采样间隔（毫秒），默认 250 |
+| `THREAD_OBS_PEAK_PCT` | 观察期峰值门槛（%），默认 60 |
+| `THREAD_OBS_AVG_PCT` | 观察期均值门槛（%），默认 30 |
+| `THREAD_SPIKE_PCT` | 短窗峰值门槛（%），默认 60 |
+| `THREAD_SPIKE_WAKE` | 短窗唤醒/上下文切换次数门槛，默认 20 |
+| `THREAD_SPIKE_WINDOWS` | 连续尖峰窗口数，默认 1（单窗即生效） |
+| `THREAD_DYN_DOWN_PCT` | 低载判定（峰值 %），默认 10 |
+| `THREAD_DYN_DOWN_WINDOWS` | 连续低载窗口数后回落小核，默认 2 |
+| `THREAD_MIGRATE_MIN` | 同线程换绑最小间隔（秒），默认 3（建议 3~5s） |
+| `THREAD_DYN_MAX` | 临时尖峰名额上限，默认 1（1~2；Unity 游戏自动 2） |
+| `THREAD_COMPILE_MAX_MS` | 手动编译窗口最长持续时间（ms），默认 300000（300s） |
+| `THREAD_COMPILE_EXIT_CORES` | 编译窗口低载退出阈值（非 LOW 线程占用合计，核），默认 1 |
+| `THREAD_COMPILE_EXIT_WINDOWS` | 编译窗口连续低载轮数（约 1s/轮），默认 5 |
+| `THREAD_DYN_WINDOWS` / `THREAD_DYN_WIN_PCT` / `THREAD_DYN_AVG_PCT` | v1.2.1 旧动态参数，兼容保留，v1.2.2 不再用于 UNKNOWN 审核 |
 
 ### 加一个新平台
 
@@ -658,10 +685,10 @@ sched app fg                            # 立即识别一次前台应用并更�
 2. **跑分超时**：benchmark 的 `state/benchmark_deadline` 到期自动回 normal（没有守护进程时，CLI 会起一个定时器兜底）；
 3. **应用独立模式**：按 `conf/apps.conf` 每 `APP_POLL_INTERVAL` 秒（默认 4 秒）识别一次前台包名，进入规则 App 自动切模式、离开恢复（`sched app on|off` 或 `APP_MODE_ENABLED=0` 可关）；
 4. **关键节点守护**：`GUARD_ENABLED=1` 时，把 `state/guard.spec` 里记录的 governor / schedutil / GPU / vm / cpuset 参数每 3 秒核对一遍，不对就重写；
-5. **线程调度维护**：`state/thread_active` 存在时每轮（约 1 秒）按当前模式维护——`auto` 模式采样前台 App 的 top-app 线程占用（角色分层 + UNKNOWN 动态补漏）、确认换绑、新线程补绑、退出恢复；`rules` 模式按规则补绑 / 恢复；每 15 轮强制重写一次；`state/thread_active` 不在但 `state/thread_applied` 还有残留记录时调用 `thread_disable` 收尾。
+5. **线程调度维护**：`state/thread_active` 存在时每轮（约 1 秒）按当前模式维护——`auto` 模式做关键线程即时共享、小核分组、未知线程 2s 观察（250ms 采样）、WORK 短窗尖峰（500ms 采样）与低载回落、新线程补绑、退出恢复；`rules` 模式按规则补绑 / 恢复；每 15 轮强制重写一次；`state/thread_active` 不在但 `state/thread_applied` 还有残留记录时调用 `thread_disable` 收尾。
 
 状态文件都在 `$SCHED_HOME/state/`：`mode_target`、`mode_applied`、`refresh_override`、`touch_override`、
-`guard.spec`、`benchmark_deadline`、`summary.txt`、`daemon.pid`、`baseline.txt`（基线）、`cpuset_baseline`（cpuset 原值）、`display_modes`（显示模式缓存）、`thread_active`（生效配置：`auto|规则文件或-|名额|门槛|确认轮数|渲染保护|动态窗|单窗%|均值%|冷却s|降%|降窗|动态上限` 或 `rules|规则文件`，旧 6 字段自动格式仍可解析、新参数走默认）、`thread_applied`（已绑定线程记录，每行 `tid|掩码|线程名`）、`thread_sample`（自动选核采样：首行 `总tick|目标包名|时间戳`，随后 `tid|ticks|平滑占用|线程名|角色|up|usum|dn|lchg`，旧 4 字段格式仍可读取）、`thread_pending`（待确认的大核归属：`轮数|tid:mask,...`）、`thread_fg`（前台识别缓存：`时间戳|包名`，`-` 表示无目标），
+`guard.spec`、`benchmark_deadline`、`summary.txt`、`daemon.pid`、`baseline.txt`（基线）、`cpuset_baseline`（cpuset 原值）、`display_modes`（显示模式缓存）、`platform.cache`（平台探测缓存：`版本|平台文件名`，`sched detect` 绕过、`sched json` 只读不写）、`thread_active`（生效配置：`auto|规则文件或-|名额|门槛|确认|保护|旧动态窗|旧单窗%|旧均值%|冷却s|降%|降窗|动态上限|尖峰%|尖峰窗|短窗ms|观察ms|观察采样ms|观察峰值%|观察均值%|尖峰唤醒|编译上限ms|低载核|低载轮` 或 `rules|规则文件`，旧 6 字段自动格式仍可解析、新参数走默认）、`thread_applied`（已绑定线程记录，每行 `tid|掩码|线程名`）、`thread_sample`（自动选核采样：首行 `总tick|目标包名|时间戳`，随后 `tid|ticks|平滑占用|线程名|角色|up(临时尖峰标记)|usum|dn|lchg|spk`，旧 4 字段格式仍可读取）、`thread_obs`（未知线程观察分类：每行 `tid|comm|big/small`，已分类不重审）、`thread_compile`（手动编译窗口：`目标包|开始时间戳|截止时间戳|连续低载计数`，无窗口时不存在）、`thread_pending`（兼容保留，v1.2.2 起不再写入并每轮清理）、`thread_fg`（前台识别缓存：`时间戳|包名`，`-` 表示无目标），
 应用接管相关有 `app_auto`、`app_active`、`app_return_mode`、`app_fg`、`app_skip`，以及应用扫描缓存 `app_installed`、`app_installed_ts` 和应用名缓存 `app_labels`；
 日志在 `$SCHED_HOME/log/sched.log`。
 
@@ -671,7 +698,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 - 刷新率不生效：看 `detect` 里有没有显示模式列表（有些 ROM 的 `dumpsys SurfaceFlinger` 输出格式不同/被裁剪），
   以及 `settings` 是否被厂商忽略；可以试 `sched refresh 60` 看 SurfaceFlinger 那条有没有生效；缓存了旧列表时删掉 `state/display_modes` 再 `sched detect`；
 - 切了模式 CPU / GPU 没变：现在没有外部管理器委托逻辑，CPU / GPU 一定由本模块直接写；先看 `sched detect` 里节点是否存在、是否可写，再看 `log/sched.log` 里的 `SKIP/WARN`；
-- GPU 上限不是配置里的原值：按规则取档——min 取不低于目标的最低档、max 取不超过目标的最高档；内置配置用百分比（随平台频点表自动缩放），SM4375 频点表为 `305 / 400 / 410 / 500 / 590 / 700`，normal 约 24%~100% 落到 400–700MHz，powersave 约 0%~27% 落到 305–410MHz，gaming 70%~100% 落到 590–700MHz（下限抬高避免 200~300MHz 反复拉扯，上限仍 100% 不超频；新平台按各自频点表换算）；
+- GPU 上限不是配置里的原值：按规则取档——min 取不低于目标的最低档、max 取不超过目标的最高档；内置配置用百分比（随平台频点表自动缩放），SM4375 频点表为 `305 / 400 / 410 / 500 / 590 / 700`，normal 约 24%~100% 落到 400–700MHz，powersave 约 0%~27% 落到 305–410MHz，gaming 显式下限 490MHz（`GPU_MIN_MHZ=490`，SM4375 落到 490MHz 档；测试频点表无 490 时取最近档 500MHz）~ 上限 100%（700MHz，不超频；避免掉 200~300MHz 反复拉扯，新平台按各自频点表换算）；
 - 触控没命中：`sched detect` 会标 `[无]`，按上面的 `platform.local.sh` 例子补自己机型的节点；
 - 内存参数没生效或想核对：`sched mem` 看 6 个 vm 当前值；`sched detect` 里也有 `vm:` 一行和内存概况；读不到 `MemTotal` 说明 `/proc/meminfo` 不可读，但 vm 写入与恢复不受影响；
 - 想全部退回原样：`sched restore`（会还原 CPU/GPU 频率、刷新率设置与 SF 强制、触控节点、内存 vm 参数、线程亲和性（cpuset 与线程级绑定）、应用接管状态）；
@@ -681,8 +708,9 @@ sched app fg                            # 立即识别一次前台应用并更�
 - 跑分模式：默认 600 秒回退；`--no-timeout` 可以关掉这次的回退；
 - 游戏模式线程亲和性没生效 / 想确认落点：`sched detect` 看 `cpuset:` 段（根路径与各组当前 `cpus` 与基线），或看模式摘要里的「线程亲和性」行；`/dev/cpuset` 不存在或节点不可写会记一条 WARN 并跳过，调频不受影响；如果游戏反而更卡，把 `gaming.conf` 的 `CPUSET_TOP_APP` 改成 `"big,little:0-3"` 或 `CPUSET_ENABLED=0` 后重新 `sched mode gaming`；
 - **游戏帧率低 / 抖动大（CPU 已满频、温度正常）**：内置线程调度默认就是关闭的（`THREAD_ENGINE_ENABLED=0`），如果你手动开启过，先 `sched thread off`（或 WebUI 调度页「内置线程调度」开关）关闭；也可只对单个游戏设「不接管线程」（WebUI 应用页第二下拉，或 `sched app nothread <包名> on`）。关闭后不再写 cpuset、不绑线程，CPU / GPU / 显示 / 内存仍由 Fnn 调节，可接入外部线程模块（fas-rs / Uperf / Scene 等的线程部分），但不要再同时开启外部 CPU 频率调度；`sched thread` 第一行会显示当前是「内置（开）」还是「已关闭（使用外部线程模块）」；
-- 线程调度没生效 / 想确认绑定：先 `sched thread` 看当前模式、自动参数、大核映射、前台、目标进程、已绑定线程与占用前 5；如果设备是单集群小核（如 410 / 425 / 429），日志会写「单一 CPU 集群（无独立大核），线程调度不启用」，属正常降级；自动模式下新线程先落小核、大核归属需 2 轮确认，UNKNOWN 需连续 3 个高占用窗口（或连续 2 个 ≥60% 尖峰窗口）、WORK 需连续 2 个尖峰窗口，才临时升共享大核，不是没生效；`sched thread apply` 可立即重采样一轮（需要过了一个采样窗口才有占用增量）；再 `sched detect` 看 `cpuset:` 与线程调度段；也可直接 `taskset -p <pid>` 或 `cat /proc/<pid>/task/*/comm`、`cat /proc/<pid>/task/*/cgroup` 对照；没绑定上常见原因：`/system/bin/taskset` 不存在（`which taskset` 确认）、`/proc` 不可读、当前前台是桌面/系统界面（自动模式不接管）、线程 cgroup 不在 `top-app`（被系统放进了 foreground/background，不会上大核）、`pidof` 不可用且 `/proc` 扫描不到；换绑慢可把 `THREAD_CONFIRM_ROUNDS` 改为 1，动态调参 `THREAD_DYN_WINDOWS` / `THREAD_DYN_WIN_PCT` / `THREAD_DYN_AVG_PCT` / `THREAD_SPIKE_PCT` / `THREAD_SPIKE_WINDOWS`，不想自动就设 `THREAD_MODE="rules"`；固定规则模式线程名不一致时注意 Android 线程名限 15 字符会被截断；`sched mode gaming` 后 `top-app` 应是 `0-7`、离开目标/退出后恢复为全核；
-- 页面卡顿排查：确认刷新的是新版（页脚/版本号 v1.2.1）；单次 `sched json` 在本机约 0.03s，如明显偏慢，看是否 `/data/adb/perf-sched/state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次即可生成缓存）。
+- **游戏内「编译着色器」/大更新后加载慢**：内置线程调度开启后，进入游戏看到编译界面时执行 `sched compile on`（默认 300s）或点 WebUI 线程卡片「开启编译窗口」；窗口内工作/未知线程会临时放开全核 `[0-7]`（关键线程仍共享大核、LOW 仍小核），连续低载约 5s 或到点自动退出；`sched compile status` 查看剩余时间，`sched compile off` 提前结束；该功能默认关、不自动触发；
+- **线程调度没生效 / 想确认绑定**：先 `sched thread` 看当前模式、两级分级参数、大核共享池、小核分组、前台、目标进程、已绑定线程与占用前 5；如果设备是单集群小核（如 410 / 425 / 429），日志会写「单一 CPU 集群（无独立大核），线程调度不启用」，属正常降级；自动模式下关键线程即时共享大核，未知线程观察 2s（250ms 采样；峰值≥60% 或均值≥30% 升大核，否则小核 `[0-3]`），WORK 与已分类 small 的 UNKNOWN 按 500ms 短窗尖峰（峰值≥60% 或唤醒≥20，1 窗生效）临时升大核，带冷却（3s）与低载 2 窗回落；观察期与采样会让 `thread apply` 多等最多 ~2s（仅在首次看到未知线程时）；短命线程不处理、已分类不重审，不是没生效；再 `sched detect` 看 `cpuset:` 与线程调度段；也可直接 `taskset -p <pid>` 或 `cat /proc/<pid>/task/*/comm`、`cat /proc/<pid>/task/*/cgroup` 对照；没绑定上常见原因：`/system/bin/taskset` 不存在（`which taskset` 确认）、`/proc` 不可读、当前前台是桌面/系统界面（自动模式不接管）、应用被设为「不接管线程」、线程 cgroup 不在 `top-app`（后台小核 30，不上大核）、`pidof` 不可用且 `/proc` 扫描不到；调参 `THREAD_SAMPLE_MS` / `THREAD_OBS_PEAK_PCT` / `THREAD_OBS_AVG_PCT` / `THREAD_SPIKE_PCT` / `THREAD_SPIKE_WAKE` / `THREAD_SPIKE_WINDOWS` / `THREAD_DYN_MAX` / `THREAD_MIGRATE_MIN`，不想自动就设 `THREAD_MODE="rules"`；固定规则模式线程名不一致时注意 Android 线程名限 15 字符会被截断；`sched mode gaming` 后 `top-app` 应是 `0-7`、离开目标/退出后恢复为全核；
+- 页面卡顿/迟钝排查：确认刷新的是新版（页脚/版本号 v1.2.2）；单次 `sched json` 在模拟环境约 0.02s，如明显偏慢，看是否 `state/platform.cache` 缺失（首次探测要遍历平台文件，守护进程启动或任意 `sched mode ...` 会写回缓存）或 `state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次可生成显示模式缓存）；
 
 ## 测试
 
@@ -699,12 +727,12 @@ sh tests/run-tests.sh
 守护进程的外部切模式、跑分超时回退（含切回 normal 后 vm 还原）、
 应用独立模式（规则校验/列表、`app scan` 扫描用户应用 / 缓存复用 / `--force` 重扫、扫描后默认补齐普通规则、应用名缓存与无重复抓取、`app del` 对用户应用重置普通、`app clear` 重置为普通、进入映射 App 自动切模式、离开恢复、手动切全局模式后暂停接管 / 回普通应用不被切回 / 改规则与 `app on` 恢复接管、`app off/on` 开关、`app fg`、`--no-lock` 不写锁定）、
 `sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、`thread` 对象（启用 / 模式 / 规则文件 / 规则数 / 应用 / 已绑定数 / 目标包名 / 未启用状态）与 `switches.thread`、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）、
-内置线程调度开关（**默认关闭**；默认 gaming 不生成 `thread_active`、cpuset 保持原值、CPU/GPU 调频照常、`summary` / `status` / `json` / `detect` 显示关闭；`sched thread on` 后生成线程调度与 cpuset；`sched thread off` 恢复 cpuset 基线、解除线程绑定、清理 sample / applied；关闭状态下 `thread apply` 拒绝；无激活模式时也能开关）、按应用「不接管线程」（规则第三列 `nothread`、app list / json 显示、前台时释放全部线程到 `ff`、清理采样与待确认、重复轮询不写 affinity、关闭后恢复接管、火影扫描推荐 `gaming|nothread`）、共享大核池与 GPU 最低频（gaming 70%→590MHz）以及静态检查。当前 **684 项断言**全部通过（Linux 的 `dash`）。
+内置线程调度开关（**默认关闭**；默认 gaming 不生成 `thread_active`、cpuset 保持原值、CPU/GPU 调频照常、`summary` / `status` / `json` / `detect` 显示关闭；`sched thread on` 后生成线程调度与 cpuset；`sched thread off` 恢复 cpuset 基线、解除线程绑定、清理 sample / applied；关闭状态下 `thread apply` 拒绝；无激活模式时也能开关）、按应用「不接管线程」（规则第三列 `nothread`、app list / json 显示、前台时释放全部线程到 `ff`、清理采样与待确认、重复轮询不写 affinity、关闭后恢复接管、火影扫描推荐 `gaming|nothread`）、共享大核池与 GPU 下限（gaming 显式 490MHz）以及静态检查；v1.2.2 新增两级分级 / 即时关键线程 / WORK 前台小核 f / LOW 后台 30 不升 / 未知 2s 观察（峰值、均值、短命 gone）/ 分类不重审 / comm 与 tid 重启重审 / 500ms 尖峰峰值与唤醒路径 / 低载回落 / 尖峰名额上限 2 / 已分类 big 保持 / 旧格式默认值 / 手动编译窗口（on/off/status、窗口内 WORK 与未知 ff、关键线程 c0、LOW 30、新未知不观察、高载重置低载计数、5 轮低载退出、超时退出、目标切换清理、JSON compile 字段、非法参数与未开线程调度拒绝）等。当前 **820 项断言**全部通过（Linux 的 `dash`）。
 
 页面另做过端到端交互验证：本地起 `http.server` 注入模拟 `window.ksu`（把 `exec` 转给 `sh -c` 执行真实 `sched`），
 用 Playwright 依次点过四个页签的交互（四按钮模式切换、点击游戏发出 `mode gaming` 且描述出现「线程亲和性：前台重负载 大核、前台 小核 0-3、后台 小核 4-5」、状态页显示当前线程亲和性行、点省电发出 `mode powersave`、应用页自动扫描用户应用并显示中文应用名、行内与添加下拉均含普通/省电/游戏/跑分、改模式、全部重置为普通二次确认、刷新率/触控开关与档位、恢复基线二次确认、轮询刷新），无控制台报错。
 v1.2.0 另用 Playwright 验证了中英双语：中文 / 英文 / 跟随系统（`en-US` 默认英文、`zh-CN` 默认中文、`fr-FR` 默认英文）三种入口，头部按钮与状态页卡片切换、页面全部文案无中文残留、英文排版无溢出，均通过。
-v1.2.1 的线程开关默认关闭、按应用「不接管线程」与共享大核池改动已更新静态断言与 JSON 字段检查（尚未重新跑 Playwright E2E）。
+v1.2.1 的线程开关默认关闭、按应用「不接管线程」与共享大核池改动已更新静态断言与 JSON 字段检查；v1.2.2 的两级分级 / 观察 / 短窗尖峰 / GPU 490MHz 同样只做了静态断言与 JSON 字段检查（尚未重新跑 Playwright E2E）。
 这部分不进仓库，仅作开发验证。
 
 ## 已知限制
@@ -712,7 +740,7 @@ v1.2.1 的线程开关默认关闭、按应用「不接管线程」与共享大�
 - 逻辑只在模拟环境验证过，真机行为取决于内核节点与厂商 ROM；首次使用建议先 `mode normal` → `detect` → 观察状态，再试 powersave / gaming / benchmark；
 - 刷新率与触控采样率在部分机型上可能被系统服务接管或节点不同，属正常，能写多少算多少；
 - 内存调度只动用户态可见的 `/proc/sys/vm` 六个参数，不涉及 zram 容量、LMKD、PSI / memory cgroup；实际手感差异取决于内核与 ROM，8GB 机上属于小幅优化而非「清内存」；`sched mem` 的颗粒识别优先读 `/sys/block/sda/device/{vendor,model}`，读不到时回退 `ro.boot.ddr_*` 属性，识别不到不影响任何功能；
-- **内置线程调度为实验性功能，默认关闭**；开启后仅在 gaming 模式生效，且尚未适配所有游戏（个别 Unity 游戏可能出现掉帧，可在应用页设为「不接管线程」或 `sched thread off` 关闭）。**线程调度**通过 `/system/bin/taskset -p` 设置单独线程的 CPU 亲和性（依赖系统自带 toybox/busybox 的 `taskset`，没有则自动跳过并回退 cpuset），靠守护进程（线程启用时 1 秒、其它模式 2 秒）轮询 `/proc` 采样与补绑，不是内核级实时钩子：角色识别按线程名（主线程额外按 `tid==pid`），未命中角色且未写规则的线程需连续 3 窗高占用（或连续尖峰）才升共享大核，短时负载或名称不规范的线程可能落小核；非 top-app cgroup 的线程不会上大核；线程名超过 15 字符会被 Android 截断，固定规则按截断后的名字匹配；**cpuset 分组**调整 `/dev/cpuset` 下 `top-app` / `ui` / `foreground` / `background` / `system-background` / `restricted` 的 `cpus`（线程调度启用时 `top-app` 被放开为 `all`）；Android 系统或厂商 perf 服务可能重写 cpuset，开守护时可被纠正；小核 4 个前台 + 2 个后台共享同一个调频簇，主要作用是隔离核与时间片，不降低小核频率；
+- **内置线程调度为实验性功能，默认关闭**；开启后仅在 gaming 模式生效，且尚未适配所有游戏（个别 Unity 游戏可能出现掉帧，可在应用页设为「不接管线程」或 `sched thread off` 关闭）。**线程调度**通过 `/system/bin/taskset -p` 设置单独线程的 CPU 亲和性（依赖系统自带 toybox/busybox 的 `taskset`，没有则自动跳过并回退 cpuset），靠守护进程（线程启用时 1 秒、其它模式 2 秒）轮询 `/proc` 采样与补绑，不是内核级实时钩子：角色识别按线程名（主线程额外按 `tid==pid`），关键线程即时共享大核；未知线程观察 2s（峰值≥60% 或均值≥30%）后分类，WORK/UNKNOWN-small 按 500ms 短窗尖峰（峰值≥60% 或唤醒≥20）临时升共享大核，短命线程不处理，名称不规范的线程可能落小核；非 top-app cgroup 的线程不会上大核；线程名超过 15 字符会被 Android 截断，固定规则按截断后的名字匹配；**cpuset 分组**调整 `/dev/cpuset` 下 `top-app` / `ui` / `foreground` / `background` / `system-background` / `restricted` 的 `cpus`（线程调度启用时 `top-app` 被放开为 `all`）；Android 系统或厂商 perf 服务可能重写 cpuset，开守护时可被纠正；小核 4 个前台 + 2 个后台共享同一个调频簇，主要作用是隔离核与时间片，不降低小核频率；
 - 应用独立模式依赖 `dumpsys activity activities` / `dumpsys window` 解析前台包名，部分 ROM 的格式差异可能导致识别不到；它只按四个预设模式整体切换，不提供单应用独立频率表；App 切换在守护进程 4 秒轮询内生效，不是即时钩子；自动扫描只列用户安装的三方应用（`pm list packages -3`），系统预装应用需要手动输入包名绑定，部分 ROM 可能仍把少量预装/卸载残留列在 `-3` 里；应用名通过 `app_process` 调 `PackageManager` 批量读取，个别 ROM 若限制 app_process 会回退显示包名（功能与模式切换不受影响）；
 - WebUI 需要宿主注入 KernelSU 的 `ksu` 全局对象（KernelSU / APatch 原生支持，原生 Magisk 需要 KsuWebUI / MMRL 这类宿主）；页面交互只在模拟环境里验证过，未在真机 WebView 里点过；
 - 修改调度/频率会增加耗电与发热，跑分模式已做超时回退，请勿长时间开启；本模块为纯内置调度，**不要同时启用 fas-rs / Uperf / Scene 的 CPU 调度**，否则会互相覆盖；内置线程调度默认已关闭；如果只想用外部模块的线程 / 绑核功能，保持关闭即可（仍由 Fnn 调 CPU / GPU / 显示 / 内存），但**不要同时启用外部 CPU 频率调度**（fas-rs / Uperf / Scene 等的调频部分），否则会互相覆盖；
