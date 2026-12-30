@@ -14,7 +14,8 @@
 # 例：CPUSET_TOP_APP="big"  CPUSET_FOREGROUND="little:0-3"  CPUSET_BACKGROUND="little:4-5"
 
 CPUSET_GROUPS="top-app ui foreground background system-background restricted"
-CPUSET_BASELINE="$STATE_DIR/cpuset_baseline"
+# 扩展模式由 ext.sh 预先设为 state/ext/thread/cpuset_baseline；独立 source 时回退核心状态目录
+: "${CPUSET_BASELINE:=$STATE_DIR/cpuset_baseline}"
 
 # 找到 cpuset 挂载点（优先 /dev/cpuset，老内核回退 cgroup v1 路径；可用 CPUSET_ROOT 覆盖）
 cpuset_root() {

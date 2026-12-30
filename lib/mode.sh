@@ -37,27 +37,9 @@ load_profile() {
   GPU_MIN_MHZ=""; GPU_MAX_MHZ=""
   ADRENOBOOST=0; GPU_FORCE_ON=0
   REFRESH=max; TOUCH=normal; BENCHMARK_TIMEOUT=0
-  VM_SWAPPINESS=""; VM_DIRTY_RATIO=""; VM_DIRTY_BACKGROUND_RATIO=""
-  VM_DIRTY_WRITEBACK_CENTISECS=""; VM_DIRTY_EXPIRE_CENTISECS=""; VM_VFS_CACHE_PRESSURE=""
-  # 线程亲和性（cpuset）默认关闭，只有 profile 里显式 CPUSET_ENABLED=1 才启用
-  CPUSET_ENABLED=0
-  CPUSET_TOP_APP=""; CPUSET_UI=""; CPUSET_FOREGROUND=""; CPUSET_BACKGROUND=""
-  CPUSET_SYSTEM_BACKGROUND=""; CPUSET_RESTRICTED=""
-  # 线程级调度默认关闭，profile 里显式 THREAD_ENABLED=1 才启用
-  THREAD_ENABLED=0
-  THREAD_MODE="auto"        # auto=前台 App 按占用自动选核；rules=按线程名固定规则
-  THREAD_RULES_FILE="threads.conf"
-  THREAD_TOP_N=2            # 自动模式下上大核的线程名额（按占用排名）
-  THREAD_ACTIVE_PCT=5       # 活跃门槛：平滑占用达到该百分比才参与大核排名
-  THREAD_CONFIRM_ROUNDS=2   # 大核归属变化需连续确认的轮数（每轮约 2 秒）
-  THREAD_RENDER_GUARD=1     # 1=渲染类线程至少保留一个大核名额
-  THREAD_DYN_WINDOWS=3; THREAD_DYN_WIN_PCT=25; THREAD_DYN_AVG_PCT=35
-  THREAD_DYN_DOWN_PCT=10; THREAD_DYN_DOWN_WINDOWS=2; THREAD_MIGRATE_MIN=3
-  THREAD_DYN_MAX=1; THREAD_SPIKE_PCT=60; THREAD_SPIKE_WINDOWS=1; THREAD_SPIKE_WAKE=20
-  THREAD_SAMPLE_MS=500; THREAD_OBSERVE_MS=2000; THREAD_OBS_SAMPLE_MS=250
-  THREAD_OBS_PEAK_PCT=60; THREAD_OBS_AVG_PCT=30
-  THREAD_COMPILE_MAX_MS=300000; THREAD_COMPILE_EXIT_CORES=1; THREAD_COMPILE_EXIT_WINDOWS=5
 
+  # v2.0：VM_* / CPUSET_* / THREAD_* 已迁出核心 profile，
+  # 由已安装的线程 / 内存扩展在 ext_apply 时读取各自 profiles/<mode>.conf
   . "$_pf"
   return 0
 }
@@ -99,7 +81,7 @@ spawn_benchmark_timer() {
 
 # 应用一个模式：加载配置 → 探测环境 → 写 CPU/GPU → 显示层 → 内存微调 → 状态
 apply_mode() {
-  local _mode=$1 _src=${2:-cli} _rf _tf _now _pd _th_off=0
+  local _mode=$1 _src=${2:-cli} _rf _tf _now _pd
 
   mode_is_valid "$_mode" || { err "未知模式: $_mode"; return 1; }
   load_profile "$_mode" || { err "缺少配置文件: $PROFILE_DIR/$_mode.conf"; return 1; }
@@ -138,32 +120,9 @@ apply_mode() {
   [ "${TOUCH_ENABLED:-1}" = "1" ] || _tf=off
   apply_touch "$_tf"
 
-  # 内存轻量调度
-  apply_mem
-
-  # 线程级调度（自动选核 / 固定规则）：可用时把 top-app 组级限制放开为 all，
-  # 否则保留 profile 的 CPUSET_TOP_APP（退回原来的 cpuset 分组行为）
-  THREAD_ACTIVE=0
-  THREAD_ACTIVE_RULES=""
-  if thread_engine_enabled; then
-    if thread_prepare; then
-      CPUSET_TOP_APP="all"
-    fi
-  else
-    # 内置线程调度总开关已关闭：不写 cpuset、不绑定线程，交给用户自己的线程调度模块
-    CPUSET_ENABLED=0
-    THREAD_ACTIVE_MODE=""
-    _th_off=1
-  fi
-
-  # 线程亲和性（cpuset）：profile 启用时写入，否则恢复基线
-  cpuset_sync
-
-  # 线程级调度：启用则记录并开始绑定 / 采样；否则恢复之前绑定
-  thread_sync_mode
-  if [ "${_th_off:-0}" = "1" ]; then
-    log "内置线程调度已关闭：跳过 cpuset 分组与线程绑定（使用外部线程模块）"
-  fi
+  # 扩展应用（v2.0）：内存优化扩展写 vm 参数、线程扩展写 cpuset/绑核，
+  # 均在核心参数之后、guard.spec 固化之前执行；未安装扩展时核心照常工作。
+  ext_apply_all "$_mode"
 
   # 固化守护规格
   if [ "${GUARD_ENABLED:-1}" = "1" ] && [ -s "$STATE_GUARD_TMP" ]; then
@@ -195,7 +154,7 @@ apply_mode() {
 
 # 从 sysfs 现场重读并生成摘要
 write_summary() {
-  local _mode=$1 _out _p _gov _min _max _d _cs _ts
+  local _mode=$1 _out _p _gov _min _max _d _cs
 
   detect_cpu_clusters >/dev/null 2>&1
   find_gpu >/dev/null 2>&1
@@ -227,19 +186,11 @@ GPU: $(read_val "$GPU_DEVFREQ/governor")  $(read_val "$GPU_DEVFREQ/min_freq") ~ 
   _out="${_out}
 刷新率: ${REFRESH_APPLIED:-未变更}
 触控采样率: ${TOUCH_APPLIED:-未变更}
-内存: $(mem_summary_text)
-内存调度: ${MEM_APPLIED:-保持系统默认}"
+内存: $(mem_summary_text)"
 
-  _cs=$(cpuset_current_line 2>/dev/null) && _out="${_out}
-线程亲和性: $_cs"
-
-  if thread_engine_enabled; then
-    _ts=$(thread_summary_text 2>/dev/null) && _out="${_out}
-线程调度: $_ts"
-  else
-    _out="${_out}
-线程调度: 已关闭（内置线程调度关闭，使用外部线程模块）"
-  fi
+  _cs=$(ext_status_all 2>/dev/null)
+  [ -n "$_cs" ] && _out="${_out}
+${_cs}"
 
   printf '%s\n' "$_out" > "$STATE_SUMMARY"
 }
@@ -393,32 +344,33 @@ cmd_refresh() { cmd_override refresh "${1:-}"; }
 cmd_touch() { cmd_override touch "${1:-}"; }
 
 cmd_mem() {
-  local _t _a _gb _v _z _k _applied
+  local _t _a _gb _v _z _k
+  ensure_dirs || return 1
+  if ext_kind_installed mem; then
+    ext_dispatch_cmd mem mem "$@"
+    return $?
+  fi
   _t=$(mem_kb_field MemTotal)
   if [ -z "$_t" ]; then
     say "内存: 未读到 $SCHED_PROC/meminfo（无权限或路径不同）"
-    return 0
+  else
+    _a=$(mem_kb_field MemAvailable)
+    [ -n "$_a" ] || _a=$(mem_kb_field MemFree)
+    _gb=$(mem_capacity_gb "$_t")
+    _v=$(detect_mem_vendor)
+    [ -n "$_v" ] || _v="未检测到（品牌不影响参数，可按容量档调；可用 conf/platform.local.sh 的 MEM_VENDOR 标注）"
+    _z=$(zram_info)
+    say "== 内存状态 =="
+    say "总容量 : $(mem_kb_to_gib "$_t") GiB（${_gb}GB 档）"
+    say "可用   : $(mem_kb_to_gib "${_a:-0}") GiB"
+    say "zram   : ${_z:-未检测到}"
+    say "颗粒   : $_v"
   fi
-  _a=$(mem_kb_field MemAvailable)
-  [ -n "$_a" ] || _a=$(mem_kb_field MemFree)
-  _gb=$(mem_capacity_gb "$_t")
-  _v=$(detect_mem_vendor)
-  [ -n "$_v" ] || _v="未检测到（品牌不影响参数，可按容量档调；可用 conf/platform.local.sh 的 MEM_VENDOR 标注）"
-  _z=$(zram_info)
-  _applied=$(grep '^内存调度: ' "$STATE_SUMMARY" 2>/dev/null | head -1 | sed 's/^内存调度: //')
-
-  say "== 内存状态 =="
-  say "总容量 : $(mem_kb_to_gib "$_t") GiB（${_gb}GB 档）"
-  say "可用   : $(mem_kb_to_gib "${_a:-0}") GiB"
-  say "zram   : ${_z:-未检测到}"
-  say "颗粒   : $_v"
-  say "当前 /proc/sys/vm:"
-  for _k in $VM_KNOBS; do
-    say "    $_k=$(read_val "$SCHED_PROC/sys/vm/$_k")"
-  done
-  say "当前模式内存调度: ${_applied:-未记录（切一次模式后生成）}"
-  say "说明: 只做轻量 vm 参数微调（不改 zram 容量、不清缓存、不杀后台）；normal 保持系统默认。"
-  return 0
+  printf '\n'
+  say "内存优化扩展: 未安装（vm 参数微调由 Fnn 内存优化模块提供）"
+  say "安装方法: sched ext install <Fnn-ext-mem-v1.0.0.zip>"
+  say "查看扩展: sched ext list"
+  return 1
 }
 
 cmd_status() {
@@ -451,11 +403,7 @@ cmd_status() {
   else
     say "应用独立模式: 关闭"
   fi
-  if thread_engine_enabled; then
-    say "内置线程调度: 开"
-  else
-    say "内置线程调度: 关（使用外部线程模块，不写 cpuset / 不绑定线程）"
-  fi
+  say "$(ext_summary_line)"
 
   _dl=$(read_val "$STATE_BENCH_DEADLINE")
   if [ -n "$_dl" ] && is_uint "$_dl"; then
@@ -476,7 +424,7 @@ cmd_status() {
 }
 
 cmd_detect() {
-  local _r _d _m _i _f _found _p _path _hot _def _g _tf
+  local _d _m _i _f _found _p _path _hot _def _g _tf
 
   # 诊断命令：绕过平台探测缓存，始终按当前硬件重新匹配
   SCHED_PLATFORM_NOCACHE=1 load_platform
@@ -530,43 +478,16 @@ cmd_detect() {
   fi
 
   say "内存: $(mem_summary_text)"
-  say "    vm: $(vm_current_line)"
-  say "    vm 目标(当前模式): ${MEM_APPLIED:-未应用}"
 
-  if _r=$(cpuset_root); then
-    say "cpuset: $_r"
-    for _g in $CPUSET_GROUPS; do
-      _f="$_r/$_g/cpus"
-      [ -e "$_f" ] && say "    $_g: cpus=$(read_val "$_f")"
-    done
-    say "    当前线程亲和性: $(cpuset_current_line 2>/dev/null)"
-  else
-    say "cpuset: 未找到 cpuset 目录（跳过线程亲和性）"
-  fi
+  # 扩展探测信息（线程扩展输出 cpuset / 线程调度 / 调度引擎；内存扩展输出 vm 当前值）
+  _tf=$(ext_detect_all 2>/dev/null)
+  [ -n "$_tf" ] && printf '%s\n' "$_tf"
 
-  if ! thread_engine_enabled; then
-    say "线程调度: 已关闭（内置线程调度关闭，使用外部线程模块）"
-  elif [ -f "$STATE_THREAD_ACTIVE" ] && thread_active_parse; then
-    if [ "$TH_ACTIVE_MODE" = "auto" ]; then
-      if [ -n "$TH_ACTIVE_RULES" ]; then
-        say "线程调度: 已启用（自动选核，已绑定 $(thread_applied_count) 个线程；固定规则 $TH_ACTIVE_RULES）"
-      else
-        say "线程调度: 已启用（自动选核（纯自动），已绑定 $(thread_applied_count) 个线程）"
-      fi
-    else
-      say "线程调度: 已启用（固定规则 ${TH_ACTIVE_RULES:-?}，已绑定 $(thread_applied_count) 个线程）"
-    fi
-  elif _tf=$(thread_rules_path 2>/dev/null); then
-    say "线程调度: 未启用（可用规则文件 $_tf）"
-  else
-    say "线程调度: 未启用（默认 profiles/threads.conf）"
+  if ! ext_kind_installed thread; then
+    say "线程扩展: 未安装（sched ext install <Fnn-ext-thread-v1.0.0.zip>）"
+    say "调度引擎: 核心内置调频（CPU / GPU / 显示 / 触控）"
   fi
-
-  if thread_engine_enabled; then
-    say "调度引擎: 内置（不依赖 fas-rs / Uperf / Scene）"
-  else
-    say "调度引擎: 内置调频（CPU / GPU / 显示 / 内存）+ 外部线程模块（内置线程调度已关闭）"
-  fi
+  say "$(ext_summary_line)"
   say "GUARD_ENABLED=${GUARD_ENABLED}  GUARD_LOCK_FREQ=${GUARD_LOCK_FREQ}  BENCHMARK_TIMEOUT=${BENCHMARK_TIMEOUT}"
   return 0
 }
@@ -576,13 +497,14 @@ cmd_restore() {
 
   ensure_dirs || return 1
   if [ ! -f "$BASELINE_FILE" ]; then
-    say "没有基线快照，无需恢复"
+    ext_restore_all
+    say "没有基线快照，已通知扩展恢复各自基线"
     return 0
   fi
   acquire_lock
   ensure_dirs
-  # 先解除线程级绑定（恢复全部 CPU），再还原其它节点
-  thread_disable
+  # 先让扩展恢复各自基线（线程绑定/cpuset、内存 vm），再还原核心节点
+  ext_restore_all
 
   # 先解除 SurfaceFlinger 的强制模式覆盖
   command -v service >/dev/null 2>&1 && service call SurfaceFlinger 1035 i32 -1 >/dev/null 2>&1
@@ -597,24 +519,14 @@ cmd_restore() {
     esac
   done < "$BASELINE_FILE"
 
-  # 线程亲和性（cpuset）恢复基线并清掉基线记录（下次启用时重新抓取）
-  cpuset_restore
-  rm -f "$CPUSET_BASELINE"
-
   kill_bench_timer
   rm -f "$STATE_MODE_TARGET" "$STATE_MODE_APPLIED" "$STATE_REFRESH_OVERRIDE" \
         "$STATE_TOUCH_OVERRIDE" "$STATE_GUARD_SPEC" "$STATE_GUARD_TMP" \
         "$STATE_BENCH_DEADLINE" "$STATE_SUMMARY" \
         "$STATE_APP_AUTO" "$STATE_APP_ACTIVE" "$STATE_APP_RETURN" \
-        "$STATE_APP_FG" "$STATE_APP_SKIP" \
-        "$STATE_THREAD_ACTIVE" "$STATE_THREAD_ACTIVE.tmp" "$STATE_THREAD_APPLIED" \
-        "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" \
-        "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
-        "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" \
-        "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp" \
-        "$STATE_THREAD_APPLIED.tmp" "$STATE_THREAD_FG" "$STATE_THREAD_ENGINE"
+        "$STATE_APP_FG" "$STATE_APP_SKIP" "$STATE_APP_RULES_TOUCH"
   release_lock
-  say "已恢复基线（CPU / GPU / 刷新率 / 触控 / 内存 vm / 线程亲和性 / 线程调度 / 应用接管状态）"
+  say "已恢复基线（CPU / GPU / 刷新率 / 触控 / 扩展基线（内存 vm / 线程亲和性与绑定） / 应用接管状态）"
   say "提示：跑分等模式下改过的 governor 已切回，守护进程若在运行请手动停掉"
   return 0
 }

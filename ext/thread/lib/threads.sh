@@ -21,7 +21,7 @@
 #              规则文件仍最优先；连续低载（<1 核×5 轮）或到点自动退出，目标切换/关闭/restore 清理。
 #   rules 固定规则：完全按线程规则文件绑核（v1.0.x 行为），目标为规则里的包。
 #
-# 规则文件（默认 profiles/threads.conf；用户可在 conf/threads.conf 覆盖）每行一条：
+# 规则文件（默认扩展内 profiles/threads.conf；用户可在 conf/ext/thread/threads.conf 覆盖）每行一条：
 #   包名{线程名}=核心表达式      线程级规则（线程名支持 * ? 通配符，如 Unity*）
 #   包名=核心表达式              该包其它线程的默认规则
 # 核心表达式与 cpuset 相同：big / little / little:0-3 / all / 0-3,6-7 / 逗号组合
@@ -67,7 +67,8 @@ thread_all_mask() {
   printf 'ff'
 }
 
-# 解析规则文件路径：THREAD_RULES_FILE 为绝对路径时直接用；否则 conf/ 优先，再 profiles/
+# 解析规则文件路径：THREAD_RULES_FILE 为绝对路径时直接用；
+# 否则用户覆盖 conf/ext/thread/ 优先，其次扩展自带 profiles/
 thread_rules_path() {
   local _f=${THREAD_RULES_FILE:-threads.conf}
   case "$_f" in
@@ -75,12 +76,12 @@ thread_rules_path() {
       [ -f "$_f" ] && { printf '%s' "$_f"; return 0; }
       return 1 ;;
   esac
-  if [ -f "$CONF_DIR/$_f" ]; then
-    printf '%s' "$CONF_DIR/$_f"
+  if [ -f "$EXT_CONF_DIR/$_f" ]; then
+    printf '%s' "$EXT_CONF_DIR/$_f"
     return 0
   fi
-  if [ -f "$PROFILE_DIR/$_f" ]; then
-    printf '%s' "$PROFILE_DIR/$_f"
+  if [ -f "$EXT_PROFILE_DIR/$_f" ]; then
+    printf '%s' "$EXT_PROFILE_DIR/$_f"
     return 0
   fi
   return 1
@@ -442,7 +443,7 @@ thread_rules_cycle() {
 #   rules|规则文件
 #   旧版 v1.0.x 直接存规则文件路径（按 rules 处理）
 thread_active_parse() {
-  local _v _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n _o _p _q _r _s _t _u _x _y
+  local _v _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n _o _p _q _r _s _t _u _x _y _z1 _z2 _z3 _z4 _z5 _z6 _z7
   TH_ACTIVE_MODE=""
   TH_ACTIVE_RULES=""
   TH_ACTIVE_TOP=2
@@ -467,12 +468,19 @@ thread_active_parse() {
   TH_ACTIVE_COMPILE_MS=300000
   TH_ACTIVE_COMPILE_EXIT_CORES=1
   TH_ACTIVE_COMPILE_EXIT_WINDOWS=5
+  TH_ACTIVE_COMPILE_AUTO=1
+  TH_ACTIVE_COMPILE_HINTS="shader compil spirv llvm clang glsl hlsl dxc pipeline pso"
+  TH_ACTIVE_COMPILE_HINT_PCT=25
+  TH_ACTIVE_COMPILE_BURST=3
+  TH_ACTIVE_COMPILE_BURST_PCT=60
+  TH_ACTIVE_COMPILE_SUSTAIN=2
+  TH_ACTIVE_COMPILE_COOLDOWN=10
   [ -f "$STATE_THREAD_ACTIVE" ] || return 1
   _v=$(read_val "$STATE_THREAD_ACTIVE")
   [ -n "$_v" ] || return 1
   case "$_v" in
     auto\|*)
-      IFS='|' read -r _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n _o _p _q _r _s _t _u _x _y <<EOF
+      IFS='|' read -r _tag _a _b _c _d _e _f _g _h _i _j _k _l _m _n _o _p _q _r _s _t _u _x _y _z1 _z2 _z3 _z4 _z5 _z6 _z7 <<EOF
 $_v
 EOF
       TH_ACTIVE_MODE=auto
@@ -500,6 +508,13 @@ EOF
       case "$_u" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_MS=$_u ;; esac
       case "$_x" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_EXIT_CORES=$_x ;; esac
       case "$_y" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_EXIT_WINDOWS=$_y ;; esac
+      case "$_z1" in 0|1) TH_ACTIVE_COMPILE_AUTO=$_z1 ;; esac
+      [ -n "$_z2" ] && TH_ACTIVE_COMPILE_HINTS=$_z2
+      case "$_z3" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_HINT_PCT=$_z3 ;; esac
+      case "$_z4" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_BURST=$_z4 ;; esac
+      case "$_z5" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_BURST_PCT=$_z5 ;; esac
+      case "$_z6" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_SUSTAIN=$_z6 ;; esac
+      case "$_z7" in ''|*[!0-9]*) ;; *) TH_ACTIVE_COMPILE_COOLDOWN=$_z7 ;; esac
       ;;
     rules\|*)
       TH_ACTIVE_MODE=rules
@@ -518,14 +533,17 @@ thread_active_write() {
   local _rules=${THREAD_ACTIVE_RULES:-}
   [ -n "$_rules" ] || _rules="-"
   if [ "${THREAD_ACTIVE_MODE:-rules}" = "auto" ]; then
-    printf 'auto|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$_rules" \
+    printf 'auto|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$_rules" \
       "${THREAD_ACTIVE_TOP:-2}" "${THREAD_ACTIVE_PCT:-5}" "${THREAD_ACTIVE_CONFIRM:-1}" "${THREAD_ACTIVE_GUARD:-1}" \
       "${THREAD_ACTIVE_DYN_WIN:-3}" "${THREAD_ACTIVE_DYN_WIN_PCT:-25}" "${THREAD_ACTIVE_DYN_AVG_PCT:-35}" \
       "${THREAD_ACTIVE_MIGRATE:-3}" "${THREAD_ACTIVE_DYN_DOWN_PCT:-10}" "${THREAD_ACTIVE_DYN_DOWN_WIN:-2}" \
       "${THREAD_ACTIVE_DYN_MAX:-1}" "${THREAD_ACTIVE_SPIKE_PCT:-60}" "${THREAD_ACTIVE_SPIKE_WINDOWS:-1}" \
       "${THREAD_ACTIVE_SAMPLE_MS:-500}" "${THREAD_ACTIVE_OBS_MS:-2000}" "${THREAD_ACTIVE_OBS_SAMPLE_MS:-250}" \
       "${THREAD_ACTIVE_OBS_PEAK_PCT:-60}" "${THREAD_ACTIVE_OBS_AVG_PCT:-30}" "${THREAD_ACTIVE_SPIKE_WAKE:-20}" \
-      "${THREAD_ACTIVE_COMPILE_MAX_MS:-300000}" "${THREAD_ACTIVE_COMPILE_EXIT_CORES:-1}" "${THREAD_ACTIVE_COMPILE_EXIT_WINDOWS:-5}" > "$STATE_THREAD_ACTIVE.tmp"
+      "${THREAD_ACTIVE_COMPILE_MAX_MS:-300000}" "${THREAD_ACTIVE_COMPILE_EXIT_CORES:-1}" "${THREAD_ACTIVE_COMPILE_EXIT_WINDOWS:-5}" \
+      "${THREAD_ACTIVE_COMPILE_AUTO:-1}" "${THREAD_ACTIVE_COMPILE_HINTS:-shader compil spirv llvm clang glsl hlsl dxc pipeline pso}" \
+      "${THREAD_ACTIVE_COMPILE_HINT_PCT:-25}" "${THREAD_ACTIVE_COMPILE_BURST:-3}" "${THREAD_ACTIVE_COMPILE_BURST_PCT:-60}" \
+      "${THREAD_ACTIVE_COMPILE_SUSTAIN:-2}" "${THREAD_ACTIVE_COMPILE_COOLDOWN:-10}" > "$STATE_THREAD_ACTIVE.tmp"
   else
     printf 'rules|%s' "$_rules" > "$STATE_THREAD_ACTIVE.tmp"
   fi
@@ -915,16 +933,158 @@ thread_mask_is_big() {
 
 # 解析手动编译窗口状态 STATE_THREAD_COMPILE：pkg|start|until|lowcnt
 thread_compile_parse() {
-  local _p _s _u _l
-  TH_CP_PKG=""; TH_CP_START=0; TH_CP_UNTIL=0; TH_CP_LOW=0
+  local _p _s _u _l _src
+  TH_CP_PKG=""; TH_CP_START=0; TH_CP_UNTIL=0; TH_CP_LOW=0; TH_CP_SRC="manual"
   [ -s "$STATE_THREAD_COMPILE" ] || return 1
-  IFS='|' read -r _p _s _u _l < "$STATE_THREAD_COMPILE" || :
+  IFS='|' read -r _p _s _u _l _src < "$STATE_THREAD_COMPILE" || :
   [ -n "$_p" ] || return 1
   case "$_s" in ''|*[!0-9]*) _s=0 ;; esac
   case "$_u" in ''|*[!0-9]*) _u=0 ;; esac
   case "$_l" in ''|*[!0-9]*) _l=0 ;; esac
+  case "$_src" in auto|manual) ;; *) _src="manual" ;; esac
   [ "$_u" -gt 0 ] || return 1
-  TH_CP_PKG=$_p; TH_CP_START=$_s; TH_CP_UNTIL=$_u; TH_CP_LOW=$_l
+  TH_CP_PKG=$_p; TH_CP_START=$_s; TH_CP_UNTIL=$_u; TH_CP_LOW=$_l; TH_CP_SRC=$_src
+  return 0
+}
+
+# 记录窗口结束时间（用于自动识别的冷却）
+thread_compile_end_mark() {
+  local _now
+  _now=$(date +%s); [ -n "${THREAD_NOW:-}" ] && _now=$THREAD_NOW
+  printf '%s\n' "$_now" > "$STATE_THREAD_COMPILE_END.tmp" 2>/dev/null &&     mv -f "$STATE_THREAD_COMPILE_END.tmp" "$STATE_THREAD_COMPILE_END" 2>/dev/null
+  return 0
+}
+
+# 关闭当前编译窗口并记录结束时间（自动退出 / sched compile off）
+thread_compile_drop() {
+  if [ -f "$STATE_THREAD_COMPILE" ]; then
+    rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+    thread_compile_end_mark
+  else
+    rm -f "$STATE_THREAD_COMPILE.tmp"
+  fi
+  return 0
+}
+
+# 自动识别冷却是否到期（两次窗口结束/开启之间至少隔 THREAD_ACTIVE_COMPILE_COOLDOWN 秒）
+thread_compile_cooldown_ok() {
+  local _cd=${TH_ACTIVE_COMPILE_COOLDOWN:-10} _last _now
+  case "$_cd" in ''|*[!0-9]*) _cd=10 ;; esac
+  [ "$_cd" -le 0 ] && return 0
+  [ -f "$STATE_THREAD_COMPILE_END" ] || return 0
+  _last=$(read_val "$STATE_THREAD_COMPILE_END" 2>/dev/null) || return 0
+  case "$_last" in ''|*[!0-9]*) return 0 ;; esac
+  _now=$(date +%s); [ -n "${THREAD_NOW:-}" ] && _now=$THREAD_NOW
+  [ $((_now - _last)) -ge "$_cd" ]
+}
+
+# 当前应用是否已被 sched compile off 临时停用自动识别（切到其他应用后自动失效）
+thread_compile_suppressed() {
+  local _p=""
+  [ -s "$STATE_THREAD_COMPILE_SUPPRESS" ] || return 1
+  _p=$(read_val "$STATE_THREAD_COMPILE_SUPPRESS" 2>/dev/null) || return 1
+  [ -n "$_p" ] && [ "$_p" = "$1" ]
+}
+
+# 线程名是否含编译特征关键词（大小写不敏感；TH_ACTIVE_COMPILE_HINTS 空格分隔）
+thread_comm_compile_hint() {
+  local _lc _h
+  _lc=$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')
+  for _h in ${TH_ACTIVE_COMPILE_HINTS:-}; do
+    case "$_lc" in *"$_h"*) return 0 ;; esac
+  done
+  return 1
+}
+
+# 自动识别着色器编译：命中则写入编译窗口（src=auto）并设 TH_CA_TRIGGER=1
+#   判定 1：top-app 非 LOW 线程名命中编译特征词（shader/compil/spirv/llvm...）且本轮 raw >= HINT_PCT；
+#   判定 2：top-app 的 WORK/未知线程 raw >= BURST_PCT 的数量 >= BURST 且连续 SUSTAIN 轮
+#           （带 armed：窗口结束或高载持续期间不重复触发，需先回落再重新计）；
+#   受冷却时间与 sched compile off 的当前应用停用约束。
+thread_compile_auto_try() {
+  local _target=$1 _now=$2 _hint_pct _burst _burst_pct _sustain _max_ms _max_s
+  local _hint_busy _burst_n _streak _armed _hit=0 _why="" _tid _cg _role _comm _raw _name _p
+  TH_CA_TRIGGER=0; TH_CA_REASON=""; TH_CA_START=0; TH_CA_UNTIL=0
+  [ "${TH_ACTIVE_COMPILE_AUTO:-1}" = "1" ] || return 0
+  [ -n "$_target" ] || return 0
+  if [ -s "$STATE_THREAD_COMPILE_SUPPRESS" ] && ! thread_compile_suppressed "$_target"; then
+    rm -f "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
+  fi
+  thread_compile_suppressed "$_target" && return 0
+  thread_compile_cooldown_ok || return 0
+
+  _hint_pct=${TH_ACTIVE_COMPILE_HINT_PCT:-25}
+  case "$_hint_pct" in ''|*[!0-9]*) _hint_pct=25 ;; esac
+  [ "$_hint_pct" -ge 1 ] || _hint_pct=1
+  [ "$_hint_pct" -le 100 ] || _hint_pct=100
+  _burst=${TH_ACTIVE_COMPILE_BURST:-3}
+  case "$_burst" in ''|*[!0-9]*) _burst=3 ;; esac
+  [ "$_burst" -le 8 ] || _burst=8
+  _burst_pct=${TH_ACTIVE_COMPILE_BURST_PCT:-60}
+  case "$_burst_pct" in ''|*[!0-9]*) _burst_pct=60 ;; esac
+  [ "$_burst_pct" -ge 1 ] || _burst_pct=1
+  [ "$_burst_pct" -le 100 ] || _burst_pct=100
+  _sustain=${TH_ACTIVE_COMPILE_SUSTAIN:-2}
+  case "$_sustain" in ''|*[!0-9]*) _sustain=2 ;; esac
+  [ "$_sustain" -ge 1 ] || _sustain=2
+  [ "$_sustain" -le 10 ] || _sustain=2
+  _max_ms=${TH_ACTIVE_COMPILE_MAX_MS:-300000}
+  case "$_max_ms" in ''|*[!0-9]*) _max_ms=300000 ;; esac
+  [ "$_max_ms" -ge 5000 ] || _max_ms=300000
+  [ "$_max_ms" -le 3600000 ] || _max_ms=300000
+  _max_s=$((_max_ms / 1000))
+
+  # 判定 1：特征线程名
+  _hint_busy=0
+  if [ -n "${TH_ACTIVE_COMPILE_HINTS:-}" ]; then
+    for _tid in $TH_CUR_TIDS; do
+      eval "_cg=\${TH_CG_${_tid}:-1}; _role=\${TH_ROLE_${_tid}}; _comm=\${TH_CUR_COMM_${_tid}}; _raw=\${TH_RAW_${_tid}:-0}"
+      [ "$_cg" = "0" ] && [ "$_role" != "LOW" ] || continue
+      case "$_raw" in ''|*[!0-9]*) _raw=0 ;; esac
+      if [ "$_raw" -ge "$_hint_pct" ] && thread_comm_compile_hint "$_comm"; then
+        _hint_busy=1; _name=$_comm; break
+      fi
+    done
+  fi
+
+  # 判定 2：并行高载突发（armed 防重复）
+  _burst_n=0
+  for _tid in $TH_CUR_TIDS; do
+    eval "_cg=\${TH_CG_${_tid}:-1}; _role=\${TH_ROLE_${_tid}}; _raw=\${TH_RAW_${_tid}:-0}"
+    [ "$_cg" = "0" ] || continue
+    case "$_role" in WORK|UNKNOWN) ;; *) continue ;; esac
+    case "$_raw" in ''|*[!0-9]*) _raw=0 ;; esac
+    [ "$_raw" -ge "$_burst_pct" ] && _burst_n=$((_burst_n + 1))
+  done
+  _streak=0; _armed=1
+  if [ -s "$STATE_THREAD_COMPILE_AUTO" ]; then
+    IFS='|' read -r _p _streak _armed < "$STATE_THREAD_COMPILE_AUTO" || :
+    [ "$_p" = "$_target" ] || { _streak=0; _armed=1; }
+    case "$_streak" in ''|*[!0-9]*) _streak=0 ;; esac
+    case "$_armed" in 0|1) ;; *) _armed=1 ;; esac
+  fi
+  if [ "$_burst" -ge 1 ] && [ "$_burst_n" -ge "$_burst" ]; then
+    if [ "$_armed" = "1" ]; then _streak=$((_streak + 1)); else _streak=0; fi
+  else
+    _streak=0; _armed=1
+  fi
+  if [ "$_hint_busy" = "1" ]; then
+    _hit=1; _why="特征线程 ${_name}（≥${_hint_pct}%）"
+    _streak=0; _armed=0
+  elif [ "$_burst" -ge 1 ] && [ "$_streak" -ge "$_sustain" ]; then
+    _hit=1; _why="${_burst} 个 WORK/未知线程并行高载 ≥${_burst_pct}%（连续 ${_sustain} 轮）"
+    _streak=0; _armed=0
+  fi
+
+  printf '%s|%s|%s\n' "$_target" "$_streak" "$_armed" > "$STATE_THREAD_COMPILE_AUTO.tmp" 2>/dev/null &&     mv -f "$STATE_THREAD_COMPILE_AUTO.tmp" "$STATE_THREAD_COMPILE_AUTO" 2>/dev/null
+
+  [ "$_hit" = "1" ] || return 0
+  TH_CA_START=$_now
+  TH_CA_UNTIL=$((_now + _max_s))
+  printf '%s|%s|%s|0|auto\n' "$_target" "$TH_CA_START" "$TH_CA_UNTIL" > "$STATE_THREAD_COMPILE.tmp" 2>/dev/null && \
+    mv -f "$STATE_THREAD_COMPILE.tmp" "$STATE_THREAD_COMPILE" 2>/dev/null
+  TH_CA_TRIGGER=1; TH_CA_REASON=$_why
+  log "THREAD 自动编译窗口开启：${_why}，目标 ${_target}，上限 ${_max_s}s"
   return 0
 }
 
@@ -941,6 +1101,7 @@ thread_auto_cycle() {
   local _keep_list _keep_n _cand_ids _slots _best _best_s _score _cand _new _s
   local _obs_list _spike_list _or _ov _oc _defw _ms _avg
   local _compile_on=0 _cpkg="" _cstart=0 _cuntil=0 _clow=0 _csum=0 _cexit_cores=1 _cexit_win=5
+  local _csrc="manual" _cp_hint_busy=0 _cp_hint_pct=25
 
   ensure_dirs || return 1
   [ -f "$STATE_THREAD_ACTIVE" ] || return 1
@@ -953,14 +1114,20 @@ thread_auto_cycle() {
   if [ -n "$_target" ] && type app_thread_is_nothread >/dev/null 2>&1 && app_thread_is_nothread "$_target"; then
     thread_release_all
     rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
-          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp"
+    thread_compile_drop
+    rm -f "$STATE_THREAD_COMPILE_AUTO" "$STATE_THREAD_COMPILE_AUTO.tmp" \
+          "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
     return 0
   fi
 
   if [ -z "$_target" ] || [ -z "$TH_PIDS" ]; then
     thread_release_all
     rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
-          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp"
+    thread_compile_drop
+    rm -f "$STATE_THREAD_COMPILE_AUTO" "$STATE_THREAD_COMPILE_AUTO.tmp" \
+          "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
     return 0
   fi
 
@@ -1039,7 +1206,9 @@ thread_auto_cycle() {
     _prev_total=0
     _prev_ts=0
     rm -f "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp"
-    rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+    rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp" "$STATE_THREAD_COMPILE_END" "$STATE_THREAD_COMPILE_END.tmp"
+    rm -f "$STATE_THREAD_COMPILE_AUTO" "$STATE_THREAD_COMPILE_AUTO.tmp" \
+          "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
     for _tid in $TH_CUR_TIDS; do
       eval "TH_PREV_TICKS_${_tid}=\"\"; TH_PREV_SMOOTH_${_tid}=0; TH_PREV_COMM_${_tid}=\"\""
       eval "TH_PREV_UP_${_tid}=0; TH_PREV_USUM_${_tid}=0; TH_PREV_DN_${_tid}=0; TH_PREV_LCHG_${_tid}=0; TH_PREV_SPK_${_tid}=0"
@@ -1056,14 +1225,15 @@ thread_auto_cycle() {
     _dtotal=$(((_now - _prev_ts) * 100 * TH_NCPU))
   fi
 
-  # 2.5) 手动编译窗口状态：目标一致且在有效期内才生效；目标变化/到点即清理
-  _compile_on=0
+  # 2.5) 编译窗口状态（手动 / 自动识别共用）：目标一致且在有效期内才生效；目标变化/到点即清理
+  _compile_on=0; _csrc="manual"
   if thread_compile_parse; then
+    _csrc=$TH_CP_SRC
     if [ "$TH_CP_PKG" != "$_target" ]; then
-      rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+      rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp" "$STATE_THREAD_COMPILE_END" "$STATE_THREAD_COMPILE_END.tmp"
       log "THREAD 编译窗口结束：目标变化（$TH_CP_PKG → ${_target:-无}）"
     elif [ "$_now" -ge "$TH_CP_UNTIL" ]; then
-      rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+      thread_compile_drop
       log "THREAD 编译窗口结束：已到时间上限"
     elif [ "$_now" -ge "$TH_CP_START" ]; then
       _compile_on=1
@@ -1144,6 +1314,14 @@ thread_auto_cycle() {
     eval "TH_WANT_${_tid}=\"$_defw\""
   done
 
+  # 5.2) 自动识别着色器编译（默认开）：特征线程名活跃，或 WORK/未知线程并行高载突发
+  if [ "$_compile_on" = "0" ]; then
+    thread_compile_auto_try "$_target" "$_now"
+    if [ "$TH_CA_TRIGGER" = "1" ]; then
+      _compile_on=1; _cpkg=$_target; _cstart=$TH_CA_START; _cuntil=$TH_CA_UNTIL; _clow=0; _csrc="auto"
+    fi
+  fi
+
   # 5.5) 编译窗口低载统计与自动退出（窗口开启后前 5s 为宽限，不判低载）
   if [ "$_compile_on" = "1" ]; then
     _cexit_cores=${TH_ACTIVE_COMPILE_EXIT_CORES:-1}
@@ -1163,17 +1341,31 @@ thread_auto_cycle() {
         case "$_raw" in ''|*[!0-9]*) _raw=0 ;; esac
         _csum=$((_csum + _raw))
       done
-      if [ "$_csum" -lt $((_cexit_cores * 100)) ]; then
+      # 自动识别窗口：仍有编译特征线程活跃时不算低载（避免编译线程占用低被提前退出）
+      _cp_hint_busy=0
+      if [ "${_csrc:-manual}" = "auto" ] && [ -n "${TH_ACTIVE_COMPILE_HINTS:-}" ]; then
+        _cp_hint_pct=${TH_ACTIVE_COMPILE_HINT_PCT:-25}
+        case "$_cp_hint_pct" in ''|*[!0-9]*) _cp_hint_pct=25 ;; esac
+        for _tid in $TH_CUR_TIDS; do
+          eval "_cg=\${TH_CG_${_tid}:-1}; _role=\${TH_ROLE_${_tid}}; _comm=\${TH_CUR_COMM_${_tid}}; _raw=\${TH_RAW_${_tid}:-0}"
+          [ "$_cg" = "0" ] && [ "$_role" != "LOW" ] || continue
+          case "$_raw" in ''|*[!0-9]*) _raw=0 ;; esac
+          if [ "$_raw" -ge "$_cp_hint_pct" ] && thread_comm_compile_hint "$_comm"; then
+            _cp_hint_busy=1; break
+          fi
+        done
+      fi
+      if [ "$_cp_hint_busy" = "0" ] && [ "$_csum" -lt $((_cexit_cores * 100)) ]; then
         _clow=$((_clow + 1))
       else
         _clow=0
       fi
       if [ "$_clow" -ge "$_cexit_win" ]; then
-        rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+        thread_compile_drop
         log "THREAD 编译窗口结束：连续 ${_cexit_win} 轮低载（<${_cexit_cores} 核）"
         _compile_on=0
       else
-        printf '%s|%s|%s|%s\n' "$_cpkg" "$_cstart" "$_cuntil" "$_clow" > "$STATE_THREAD_COMPILE.tmp" 2>/dev/null && \
+        printf '%s|%s|%s|%s|%s\n' "$_cpkg" "$_cstart" "$_cuntil" "$_clow" "${_csrc:-manual}" > "$STATE_THREAD_COMPILE.tmp" 2>/dev/null && \
           mv -f "$STATE_THREAD_COMPILE.tmp" "$STATE_THREAD_COMPILE"
       fi
     fi
@@ -1530,7 +1722,10 @@ thread_disable() {
   thread_release_all
   rm -f "$STATE_THREAD_ACTIVE" "$STATE_THREAD_ACTIVE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" "$STATE_THREAD_FG" \
         "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_APPLIED.tmp" \
-        "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+        "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp" "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp" \
+        "$STATE_THREAD_COMPILE_AUTO" "$STATE_THREAD_COMPILE_AUTO.tmp" \
+        "$STATE_THREAD_COMPILE_END" "$STATE_THREAD_COMPILE_END.tmp" \
+        "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
   THREAD_APPLIED_COUNT=0
   thread_unlock
   return 0
@@ -1542,13 +1737,14 @@ thread_prepare() {
   local _file _mode _top _pct _conf _guard _dwin _dwp _dap _mig _ddp _ddw _dmax _spk_pct _spk_win
   local _sample_ms _obs_ms _obs_sample_ms _obs_peak _obs_avg _spike_wake
   local _comp_ms _comp_cores _comp_win
+  local _cauto _chints _chint _cburst _cburstpct _csus _ccoold
   THREAD_ACTIVE=0
   THREAD_ACTIVE_MODE=""
   THREAD_ACTIVE_RULES=""
   TH_ACTIVE_MODE=""
   TH_ACTIVE_RULES=""
   if ! thread_engine_enabled; then
-    log "内置线程调度已关闭（使用外部线程模块），跳过线程准备"
+    log "线程调度扩展已关闭（使用外部线程模块），跳过线程准备"
     return 1
   fi
   [ "${THREAD_ENABLED:-0}" = "1" ] || return 1
@@ -1640,6 +1836,29 @@ thread_prepare() {
   case "$_comp_win" in ''|*[!0-9]*) _comp_win=5 ;; esac
   [ "$_comp_win" -ge 1 ] || _comp_win=5
   [ "$_comp_win" -le 60 ] || _comp_win=5
+  _cauto=${THREAD_COMPILE_AUTO:-1}
+  case "$_cauto" in 0|1) ;; *) _cauto=1 ;; esac
+  _chints=${THREAD_COMPILE_AUTO_HINTS:-"shader compil spirv llvm clang glsl hlsl dxc pipeline pso"}
+  _chints=$(printf '%s' "$_chints" | tr 'A-Z' 'a-z' | tr '|' ' ' | tr -cd 'a-z0-9_. -')
+  _chints=$(printf '%s' "$_chints" | tr -s ' ' | sed 's/^ //; s/ $//')
+  _chint=${THREAD_COMPILE_AUTO_HINT_PCT:-25}
+  case "$_chint" in ''|*[!0-9]*) _chint=25 ;; esac
+  [ "$_chint" -ge 1 ] || _chint=25
+  [ "$_chint" -le 100 ] || _chint=25
+  _cburst=${THREAD_COMPILE_AUTO_BURST:-3}
+  case "$_cburst" in ''|*[!0-9]*) _cburst=3 ;; esac
+  [ "$_cburst" -le 8 ] || _cburst=3
+  _cburstpct=${THREAD_COMPILE_AUTO_BURST_PCT:-60}
+  case "$_cburstpct" in ''|*[!0-9]*) _cburstpct=60 ;; esac
+  [ "$_cburstpct" -ge 1 ] || _cburstpct=60
+  [ "$_cburstpct" -le 100 ] || _cburstpct=60
+  _csus=${THREAD_COMPILE_AUTO_SUSTAIN:-2}
+  case "$_csus" in ''|*[!0-9]*) _csus=2 ;; esac
+  [ "$_csus" -ge 1 ] || _csus=2
+  [ "$_csus" -le 10 ] || _csus=2
+  _ccoold=${THREAD_COMPILE_AUTO_COOLDOWN:-10}
+  case "$_ccoold" in ''|*[!0-9]*) _ccoold=10 ;; esac
+  [ "$_ccoold" -le 300 ] || _ccoold=300
 
   if [ "$_mode" = "rules" ]; then
     _file=$(thread_rules_path 2>/dev/null) || {
@@ -1694,6 +1913,13 @@ thread_prepare() {
   THREAD_ACTIVE_COMPILE_MAX_MS=$_comp_ms
   THREAD_ACTIVE_COMPILE_EXIT_CORES=$_comp_cores
   THREAD_ACTIVE_COMPILE_EXIT_WINDOWS=$_comp_win
+  THREAD_ACTIVE_COMPILE_AUTO=$_cauto
+  THREAD_ACTIVE_COMPILE_HINTS=$_chints
+  THREAD_ACTIVE_COMPILE_HINT_PCT=$_chint
+  THREAD_ACTIVE_COMPILE_BURST=$_cburst
+  THREAD_ACTIVE_COMPILE_BURST_PCT=$_cburstpct
+  THREAD_ACTIVE_COMPILE_SUSTAIN=$_csus
+  THREAD_ACTIVE_COMPILE_COOLDOWN=$_ccoold
   THREAD_ACTIVE=1
   # 让 activate 识别模式
   TH_ACTIVE_MODE=$_mode
@@ -1812,7 +2038,7 @@ cmd_thread() {
     status|'') ;;
     apply)
       if ! thread_engine_enabled; then
-        err "内置线程调度已关闭（可用 sched thread on 重新开启）"
+        err "线程调度扩展已关闭（可用 sched thread on 重新开启）"
         return 1
       fi
       if [ ! -f "$STATE_THREAD_ACTIVE" ]; then
@@ -1827,10 +2053,10 @@ cmd_thread() {
       if [ "$_sub" = "on" ]; then
         printf '%s' 1 > "$STATE_THREAD_ENGINE"
         if reapply_current; then
-          say "内置线程调度: 已开启"
+          say "线程调度扩展: 已开启"
           grep '^线程' "$STATE_SUMMARY" 2>/dev/null
         else
-          say "内置线程调度: 已开启（还没有激活任何模式，切一次模式后生效）"
+          say "线程调度扩展: 已开启（还没有激活任何模式，切一次模式后生效）"
         fi
       else
         printf '%s' 0 > "$STATE_THREAD_ENGINE"
@@ -1838,10 +2064,10 @@ cmd_thread() {
         thread_disable
         cpuset_restore
         if reapply_current; then
-          say "内置线程调度: 已关闭（使用外部线程模块；cpuset 与线程绑定已恢复）"
+          say "线程调度扩展: 已关闭（使用外部线程模块；cpuset 与线程绑定已恢复）"
           grep '^线程' "$STATE_SUMMARY" 2>/dev/null
         else
-          say "内置线程调度: 已关闭（使用外部线程模块；cpuset 与线程绑定已恢复，切模式后也不会再写入）"
+          say "线程调度扩展: 已关闭（使用外部线程模块；cpuset 与线程绑定已恢复，切模式后也不会再写入）"
         fi
       fi
       return 0 ;;
@@ -1862,7 +2088,7 @@ cmd_thread() {
 
   say "== Fnn 线程调度 =="
   if thread_engine_enabled; then
-    say "线程调度引擎: 内置（开）"
+    say "线程调度引擎: 扩展（开）"
   else
     say "线程调度引擎: 已关闭（使用外部线程模块；不写 cpuset、不绑定线程）"
   fi
@@ -1890,11 +2116,15 @@ cmd_thread() {
         case "$_target" in ''|*[!A-Za-z0-9_.]*) _target="" ;; esac
       fi
       say "前台: ${_target:-未识别}"
-      _cstat="关（手动 sched compile on [秒] 开启，默认 $(( ${TH_ACTIVE_COMPILE_MS:-300000} / 1000 ))s）"
+      _cstat="关（手动 sched compile on [秒] 开启，自动识别着色器编译，默认 $(( ${TH_ACTIVE_COMPILE_MS:-300000} / 1000 ))s）"
       if thread_compile_parse; then
         _nowc=$(date +%s); [ -n "${THREAD_NOW:-}" ] && _nowc=$THREAD_NOW
         _crem=$((TH_CP_UNTIL - _nowc)); [ "$_crem" -ge 0 ] || _crem=0
-        _cstat="开（目标 ${TH_CP_PKG}，剩余 ${_crem}s，低载 ${TH_CP_LOW}/${TH_ACTIVE_COMPILE_EXIT_WINDOWS:-5}）"
+        if [ "$TH_CP_SRC" = "auto" ]; then
+          _cstat="开（自动识别，目标 ${TH_CP_PKG}，剩余 ${_crem}s，低载 ${TH_CP_LOW}/${TH_ACTIVE_COMPILE_EXIT_WINDOWS:-5}）"
+        else
+          _cstat="开（目标 ${TH_CP_PKG}，剩余 ${_crem}s，低载 ${TH_CP_LOW}/${TH_ACTIVE_COMPILE_EXIT_WINDOWS:-5}）"
+        fi
       fi
       say "编译窗口: ${_cstat}（窗口内 WORK/未知→全核 ff，LOW 仍 [4-5]，关键线程共享大核；连续低载 <${TH_ACTIVE_COMPILE_EXIT_CORES:-1} 核×${TH_ACTIVE_COMPILE_EXIT_WINDOWS:-5} 轮或到点退出）"
     fi
@@ -1975,6 +2205,7 @@ cmd_thread() {
 #   手动编译窗口（默认关、不自动触发）：游戏内着色器/资源编译慢时临时把 top-app 非 LOW 线程放开全核。
 cmd_compile() {
   local _sub=${1:-status} _secs _now _until _pkg _max_ms _max_s _exit_cores _exit_win _remain
+  local _cauto _chint _cburst _cburstpct _csus _ccoold _sup_pkg
   ensure_dirs || return 1
   _max_ms=300000; _exit_cores=1; _exit_win=5
   if [ -f "$STATE_THREAD_ACTIVE" ] && thread_active_parse; then
@@ -1991,7 +2222,7 @@ cmd_compile() {
     status)
       say "== Fnn 编译窗口（手动，默认关）=="
       if thread_engine_enabled; then
-        say "线程调度引擎: 内置（开）"
+        say "线程调度引擎: 扩展（开）"
       else
         say "线程调度引擎: 已关闭（请先 sched thread on）"
       fi
@@ -2004,19 +2235,34 @@ cmd_compile() {
         _now=$(date +%s); [ -n "${THREAD_NOW:-}" ] && _now=$THREAD_NOW
         _remain=$((TH_CP_UNTIL - _now)); [ "$_remain" -ge 0 ] || _remain=0
         if [ "$_remain" -gt 0 ]; then
-          say "编译窗口: 开（目标 ${TH_CP_PKG}，剩余 ${_remain}s，低载 ${TH_CP_LOW}/${_exit_win}）"
+          if [ "$TH_CP_SRC" = "auto" ]; then
+            say "编译窗口: 开（自动识别，目标 ${TH_CP_PKG}，剩余 ${_remain}s，低载 ${TH_CP_LOW}/${_exit_win}）"
+          else
+            say "编译窗口: 开（目标 ${TH_CP_PKG}，剩余 ${_remain}s，低载 ${TH_CP_LOW}/${_exit_win}）"
+          fi
         else
           say "编译窗口: 已到期（目标 ${TH_CP_PKG}，等待下一轮线程循环清理）"
         fi
       else
-        say "编译窗口: 关（手动 sched compile on [秒] 或 WebUI 按钮开启，默认 ${_max_s}s）"
+        say "编译窗口: 关（手动 sched compile on [秒] 或 WebUI 按钮开启，默认 ${_max_s}s；自动识别见下）"
+      fi
+      _cauto=${TH_ACTIVE_COMPILE_AUTO:-1}; _chint=${TH_ACTIVE_COMPILE_HINT_PCT:-25}
+      _cburst=${TH_ACTIVE_COMPILE_BURST:-3}; _cburstpct=${TH_ACTIVE_COMPILE_BURST_PCT:-60}
+      _csus=${TH_ACTIVE_COMPILE_SUSTAIN:-2}; _ccoold=${TH_ACTIVE_COMPILE_COOLDOWN:-10}
+      if [ "$_cauto" = "1" ]; then
+        say "自动识别: 开（线程名含特征词且占用≥${_chint}% → 自动开启；或 ≥${_cburst} 个 WORK/未知线程占用≥${_cburstpct}% 连续 ${_csus} 轮；冷却 ${_ccoold}s）"
+      else
+        say "自动识别: 关（THREAD_COMPILE_AUTO=0）"
+      fi
+      if thread_compile_suppressed "${TH_CP_PKG:-}"; then
+        say "自动识别停用: 当前应用已通过 sched compile off 停用（切到其他应用后恢复）"
       fi
       say "参数: 最长 ${_max_s}s · 连续低载 <${_exit_cores} 核 × ${_exit_win} 轮（约 ${_exit_win}s）提前退出 · 宽限 5s"
       say "窗口内: top-app WORK/未知 → 全核 [0-7]（ff）；MAIN/RENDER 仍共享大核池；后台/LOW 仍小核 [4-5]；规则文件最优先"
       return 0 ;;
     on)
       if ! thread_engine_enabled; then
-        err "内置线程调度已关闭（请先 sched thread on）"
+        err "线程调度扩展已关闭（请先 sched thread on）"
         return 1
       fi
       if [ ! -f "$STATE_THREAD_ACTIVE" ]; then
@@ -2041,18 +2287,32 @@ cmd_compile() {
       fi
       _now=$(date +%s); [ -n "${THREAD_NOW:-}" ] && _now=$THREAD_NOW
       _until=$((_now + _secs))
-      printf '%s|%s|%s|0\n' "$_pkg" "$_now" "$_until" > "$STATE_THREAD_COMPILE.tmp" 2>/dev/null && \
+      rm -f "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
+      printf '%s|%s|%s|0|manual\n' "$_pkg" "$_now" "$_until" > "$STATE_THREAD_COMPILE.tmp" 2>/dev/null && \
         mv -f "$STATE_THREAD_COMPILE.tmp" "$STATE_THREAD_COMPILE"
       thread_runtime_poll 1
       say "编译窗口: 已开启（目标 ${_pkg}，${_secs}s 后到期或连续低载自动退出）"
       say "窗口内: WORK/未知 → 全核 [0-7]；MAIN/RENDER 共享大核；LOW/后台保持小核；可 sched compile off 提前结束"
       return 0 ;;
     off)
-      rm -f "$STATE_THREAD_COMPILE" "$STATE_THREAD_COMPILE.tmp"
+      _sup_pkg=""
+      if thread_compile_parse; then
+        _sup_pkg=$TH_CP_PKG
+      fi
+      if [ -z "$_sup_pkg" ]; then
+        thread_collect_auto_pids 2>/dev/null
+        _sup_pkg=${TH_AUTO_TARGET:-}
+      fi
+      if [ -n "$_sup_pkg" ]; then
+        printf '%s\n' "$_sup_pkg" > "$STATE_THREAD_COMPILE_SUPPRESS.tmp" 2>/dev/null && \
+          mv -f "$STATE_THREAD_COMPILE_SUPPRESS.tmp" "$STATE_THREAD_COMPILE_SUPPRESS" 2>/dev/null
+        rm -f "$STATE_THREAD_COMPILE_AUTO" "$STATE_THREAD_COMPILE_AUTO.tmp"
+      fi
+      thread_compile_drop
       if thread_engine_enabled && [ -f "$STATE_THREAD_ACTIVE" ]; then
         thread_runtime_poll 1
       fi
-      say "编译窗口: 已关闭（已恢复两级分级）"
+      say "编译窗口: 已关闭（已恢复两级分级；当前应用不再自动开启，切到其他应用后恢复）"
       return 0 ;;
     *) err "用法: sched compile [status|on [秒]|off]"; return 2 ;;
   esac

@@ -9,7 +9,7 @@
 #   SCHED_SDCARD        外置存储根（默认 /sdcard）
 #   SCHED_MODULES_DIR   Magisk 模块目录（默认 /data/adb/modules）
 
-SCHED_VERSION="1.2.2"
+SCHED_VERSION="2.0.0"
 
 SCHED_HOME="${SCHED_HOME:-/data/adb/perf-sched}"
 SCHED_SYS="${SCHED_SYS_ROOT:-/sys}"
@@ -17,6 +17,7 @@ SCHED_PROC="${SCHED_PROC_ROOT:-/proc}"
 SCHED_DEV="${SCHED_DEV_ROOT:-/dev}"
 SCHED_SDCARD="${SCHED_SDCARD:-/sdcard}"
 SCHED_MODULES="${SCHED_MODULES_DIR:-/data/adb/modules}"
+SCHED_EXT_ROOT="${SCHED_EXT_DIR:-/data/adb/fnn-ext}"   # 扩展安装根目录（用户数据/状态在 $SCHED_HOME 下）
 SCHED_ROOT="${SCHED_ROOT:-$(cd "$(dirname "$0")" 2>/dev/null && pwd)}"
 PLAT_DIR="$SCHED_ROOT/platforms"
 PROFILE_DIR="${SCHED_PROFILE_DIR:-$SCHED_ROOT/profiles}"
@@ -36,14 +37,6 @@ STATE_GUARD_TMP="$STATE_DIR/guard.spec.tmp"
 STATE_BENCH_DEADLINE="$STATE_DIR/benchmark_deadline"
 STATE_SUMMARY="$STATE_DIR/summary.txt"
 STATE_DAEMON_PID="$STATE_DIR/daemon.pid"
-STATE_THREAD_ACTIVE="$STATE_DIR/thread_active"   # 生效配置：auto|规则|名额|门槛|确认|保护|动态窗口... 或 rules|规则文件
-STATE_THREAD_APPLIED="$STATE_DIR/thread_applied" # 每行 tid|mask|comm（已绑定的线程）
-STATE_THREAD_SAMPLE="$STATE_DIR/thread_sample"   # 自动选核采样：首行 total|target|ts，随后 tid|ticks|smooth|comm|role|up|usum|dn|lchg|spk
-STATE_THREAD_OBS="$STATE_DIR/thread_obs"         # 未知线程观察结果：每行 tid|comm|big/small（已分类不重审）
-STATE_THREAD_COMPILE="$STATE_DIR/thread_compile" # 手动编译窗口：目标包|开始时间戳|截止时间戳|连续低载计数
-STATE_THREAD_PENDING="$STATE_DIR/thread_pending" # 待确认的大核归属：轮数|tid:mask,...
-STATE_THREAD_FG="$STATE_DIR/thread_fg"           # 守护进程复用前台识别：时间戳|包名（- 表示无目标）
-STATE_THREAD_ENGINE="$STATE_DIR/thread_engine"   # 内置线程调度总开关：1=内置 0=关闭（交给外部线程模块）
 LOCK_DIR="$SCHED_HOME/.lock"
 
 # 应用独立模式管理的状态文件与规则文件
@@ -53,13 +46,11 @@ STATE_APP_ACTIVE="$STATE_DIR/app_active"
 STATE_APP_RETURN="$STATE_DIR/app_return_mode"
 STATE_APP_FG="$STATE_DIR/app_fg"
 STATE_APP_SKIP="$STATE_DIR/app_skip"
+STATE_APP_RULES_TOUCH="$STATE_DIR/app_rules_touch" # 规则最近修改时间戳（避免守护并发轮询把刚改的规则误判为手动锁定）
 STATE_APP_INSTALLED="$STATE_DIR/app_installed"       # 扫描到的用户层应用包名（每行一个）
 STATE_APP_INSTALLED_TS="$STATE_DIR/app_installed_ts" # 上次扫描时间戳
 STATE_APP_LABELS="$STATE_DIR/app_labels"              # 应用名缓存：每行 包名<TAB>应用名
 STATE_DISPLAY_MODES="$STATE_DIR/display_modes"   # dumpsys SurfaceFlinger 解析后的显示模式缓存
-
-# 内存调度涉及的 /proc/sys/vm 节点（轻量集合，只读展示 + 可选微调）
-VM_KNOBS="swappiness dirty_ratio dirty_background_ratio dirty_writeback_centisecs dirty_expire_centisecs vfs_cache_pressure"
 
 # ---------------- 默认开关（可被 $SCHED_HOME/conf/sched.conf 覆盖） ----------------
 # CPU / GPU / 刷新率 / 触控 / 内存全部由本模块自己调度，不检测也不委托外部性能管理器。
@@ -70,7 +61,6 @@ VM_KNOBS="swappiness dirty_ratio dirty_background_ratio dirty_writeback_centisec
 : "${TOUCH_ENABLED:=1}"      # 触控采样率调整开关（1 开 / 0 关）；关时恢复基线并跳过该层
 : "${APP_MODE_ENABLED:=1}"   # 应用独立模式管理开关（1 开 / 0 关），也可用 sched app on|off 临时覆盖
 : "${APP_SCAN_TTL:=300}"     # 已安装应用列表缓存有效期（秒），过期后页面 / sched app scan 会重新扫描
-: "${THREAD_ENGINE_ENABLED:=0}" # 内置线程调度总开关（1 开 / 0 关，默认关：实验性，未适配所有游戏）；关时跳过 cpuset 与线程绑核，可改用外部线程模块
 
 [ -f "$CONF_DIR/sched.conf" ] && . "$CONF_DIR/sched.conf"
 
@@ -83,9 +73,36 @@ is_uint() {
 }
 
 ensure_dirs() {
-  mkdir -p "$STATE_DIR" "$LOG_DIR" "$CONF_DIR" 2>/dev/null
+  mkdir -p "$STATE_DIR" "$STATE_DIR/ext" "$LOG_DIR" "$CONF_DIR" "$CONF_DIR/ext" 2>/dev/null
   [ -d "$STATE_DIR" ] || { printf '错误: 无法创建目录 %s\n' "$STATE_DIR" >&2; return 1; }
   return 0
+}
+
+# 版本比较：输出 -1 / 0 / 1（$1 小于/等于/大于 $2），按点分段数字比较
+ver_cmp() {
+  local _a=${1:-0} _b=${2:-0} _x _y _i=0
+  while [ "$_i" -lt 5 ]; do
+    _x=${_a%%.*}; _y=${_b%%.*}
+    case "$_x" in ''|*[!0-9]*) _x=0 ;; esac
+    case "$_y" in ''|*[!0-9]*) _y=0 ;; esac
+    if [ "$_x" -gt "$_y" ] 2>/dev/null; then printf '1'; return 0; fi
+    if [ "$_x" -lt "$_y" ] 2>/dev/null; then printf -- '-1'; return 0; fi
+    case "$_a" in *.*) _a=${_a#*.} ;; *) _a=0 ;; esac
+    case "$_b" in *.*) _b=${_b#*.} ;; *) _b=0 ;; esac
+    _i=$((_i + 1))
+  done
+  printf '0'
+  return 0
+}
+
+# $1 >= $2 返回 0，否则 1
+ver_ge() {
+  [ "$(ver_cmp "$1" "$2")" != "-1" ]
+}
+
+# 最小 JSON 字符串转义（去换行、转义反斜杠与双引号），供扩展/核心拼接 JSON 使用
+json_escape() {
+  printf '%s' "${1:-}" | tr '\n\r\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
 log() {
@@ -326,14 +343,6 @@ ensure_baseline() {
 $TOUCH_NODES
 EOF
   fi
-
-  # 内存 vm 参数原值（restore 时还原）
-  for _k in $VM_KNOBS; do
-    _f="$SCHED_PROC/sys/vm/$_k"
-    [ -e "$_f" ] || continue
-    _v=$(read_val "$_f")
-    [ -n "$_v" ] && printf 'vm|%s|%s\n' "$_f" "$_v" >> "$_tmp"
-  done
 
   mv "$_tmp" "$BASELINE_FILE"
   log "已保存基线快照: $BASELINE_FILE"

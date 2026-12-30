@@ -276,9 +276,8 @@ function prof_clear() {
   split("", PC)
 }
 
-function prof_load(mode,   f, line, i, k, v, c1, c2) {
-  prof_clear()
-  f = ENVIRON["PS_PROFILES"] "/" mode ".conf"
+function prof_parse_file(f,   line, i, k, v, c1, c2) {
+  if (f == "") return
   while ((getline line < f) > 0) {
     sub(/\r$/, "", line)
     if (line ~ /^[ \t]*$/ || line ~ /^[ \t]*#/) continue
@@ -293,6 +292,16 @@ function prof_load(mode,   f, line, i, k, v, c1, c2) {
     PC[k] = v
   }
   close(f)
+}
+
+function prof_load(mode) {
+  prof_clear()
+  prof_parse_file(ENVIRON["PS_PROFILES"] "/" mode ".conf")
+  # v2.0：线程 / 内存扩展的参数来自扩展 profiles 与 conf/ext 用户覆盖
+  if (ENVIRON["PS_THREAD_PROFILE_DIR"] != "") prof_parse_file(ENVIRON["PS_THREAD_PROFILE_DIR"] "/" mode ".conf")
+  if (ENVIRON["PS_THREAD_CONF_DIR"] != "") prof_parse_file(ENVIRON["PS_THREAD_CONF_DIR"] "/" mode ".conf")
+  if (ENVIRON["PS_MEM_PROFILE_DIR"] != "") prof_parse_file(ENVIRON["PS_MEM_PROFILE_DIR"] "/" mode ".conf")
+  if (ENVIRON["PS_MEM_CONF_DIR"] != "") prof_parse_file(ENVIRON["PS_MEM_CONF_DIR"] "/" mode ".conf")
 
   if ("LITTLE_GOVERNOR" in PC) P_LITTLE_GOV = PC["LITTLE_GOVERNOR"]
   if ("LITTLE_MIN_PCT" in PC) P_LITTLE_MIN_PCT = PC["LITTLE_MIN_PCT"]
@@ -477,7 +486,7 @@ function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied
     if ((getline cl < cf) > 0) {
       split(cl, cparts, "|")
       if (cparts[1] ~ /^[A-Za-z0-9_.]+$/ && cparts[3] ~ /^[0-9]+$/) {
-        cp = "{\"pkg\":" jstr(cparts[1]) ",\"until\":" cparts[3] ",\"low\":" (cparts[4] ~ /^[0-9]+$/ ? cparts[4] : "0") "}"
+        cp = "{\"pkg\":" jstr(cparts[1]) ",\"until\":" cparts[3] ",\"low\":" (cparts[4] ~ /^[0-9]+$/ ? cparts[4] : "0") ",\"src\":\"" (cparts[5] == "auto" ? "auto" : "manual") "\"}"
       }
     }
     close(cf)
@@ -569,6 +578,22 @@ function log_json(   s, lines, n, i, out) {
   return out
 }
 
+function ext_json(   s, items, n, i, a, out) {
+  s = ENVIRON["PS_EXT_META"]; out = ""
+  if (s == "") return out
+  n = split(s, items, ";")
+  for (i = 1; i <= n; i++) {
+    if (items[i] == "") continue
+    split(items[i], a, "|")
+    if (a[1] == "") continue
+    out = out (out == "" ? "" : ",") "{\"id\":" jstr(a[1]) ",\"kind\":" jstr(a[2]) \
+      ",\"version\":" jstr(a[3]) ",\"api\":" jnum(a[4]) \
+      ",\"installed\":true,\"compatible\":" (a[5] == "1" ? "true" : "false") \
+      ",\"sha256\":" jstr(a[6]) (a[5] == "1" ? "" : ",\"reason\":" jstr(a[7])) "}"
+  }
+  return out
+}
+
 BEGIN {
   ST = ENVIRON["PS_STATE"]
   PROC = ENVIRON["PS_PROC"]
@@ -599,7 +624,7 @@ BEGIN {
   ref_ov = file_val(ST "/refresh_override")
   touch_ov = file_val(ST "/touch_override")
   app_val = file_read_or(ST "/app_auto", ENVIRON["PS_APP_ON"])
-  thread_val = file_read_or(ST "/thread_engine", ENVIRON["PS_THREAD_ON"])
+  thread_val = file_read_or(ST "/ext/thread/thread_engine", ENVIRON["PS_THREAD_ON"])
   app_active = file_val(ST "/app_active")
   app_return = file_val(ST "/app_return_mode")
   app_skip = file_val(ST "/app_skip")
@@ -646,6 +671,7 @@ BEGIN {
 
   print "{"
   print "\"ok\":true,\"version\":" jstr(ENVIRON["PS_VER"]) ","
+  print "\"ext_api\":" jnum(ENVIRON["PS_EXT_API"]) ",\"extensions\":[" ext_json() "],"
   print "\"platform\":{\"id\":" jstr(ENVIRON["PS_PLATFORM_ID"]) ",\"name\":" jstr(ENVIRON["PS_PLATFORM_NAME"]) "},"
   print "\"device\":{\"model\":" jstr(ENVIRON["PS_MODEL"]) ",\"brand\":" jstr(ENVIRON["PS_BRAND"]) "},"
   print "\"state\":{\"initialized\":" jbool(initialized) \
@@ -665,10 +691,14 @@ BEGIN {
   print "\"refresh\":{\"override\":" jstr(ref_ov) ",\"applied\":" jstr(SUM_REFRESH) ",\"modes\":[" modes_json() "]},"
   print "\"touch\":{\"override\":" jstr(touch_ov) ",\"applied\":" jstr(SUM_TOUCH) \
     ",\"hits\":" jnum(ENVIRON["PS_HITS"]) ",\"candidates\":" jnum(ENVIRON["PS_CANDS"]) "},"
-  print "\"mem\":{\"total_kb\":" jnum(mt) ",\"available_kb\":" jnum(ma) \
-    ",\"total_gib\":" jstr(total_gib) ",\"capacity_gb\":" jnum(cap_gb) \
-    ",\"vendor\":" jstr(ENVIRON["PS_VENDOR"]) ",\"zram\":" jstr(ENVIRON["PS_ZRAM"]) \
-    ",\"applied\":" jstr(SUM_MEM) ",\"current\":{" vmcur "}},"
+  if (ENVIRON["PS_EXT_HAS_MEM"] == "1") {
+    print "\"mem\":{\"total_kb\":" jnum(mt) ",\"available_kb\":" jnum(ma) \
+      ",\"total_gib\":" jstr(total_gib) ",\"capacity_gb\":" jnum(cap_gb) \
+      ",\"vendor\":" jstr(ENVIRON["PS_VENDOR"]) ",\"zram\":" jstr(ENVIRON["PS_ZRAM"]) \
+      ",\"applied\":" jstr(SUM_MEM) ",\"current\":{" vmcur "}},"
+  } else {
+    print "\"mem\":null,"
+  }
   croot = ENVIRON["PS_CPUSET"]
   cset = ""
   if (croot != "") {
@@ -679,7 +709,11 @@ BEGIN {
     }
   }
   print "\"cpuset\":{" cset "},"
-  print "\"thread\":" thread_json() ","
+  if (ENVIRON["PS_EXT_HAS_THREAD"] == "1") {
+    print "\"thread\":" thread_json() ","
+  } else {
+    print "\"thread\":null,"
+  }
   print "\"cpu\":{\"little\":" cpu_live_json("L") ",\"big\":" cpu_live_json("B") ",\"gpu\":" gpu_live_json() "},"
   print "\"profiles\":{" mode_json("normal", "普通") "," mode_json("gaming", "游戏") "," mode_json("benchmark", "跑分") "," mode_json("powersave", "省电") "},"
   print "\"apps\":[" apps_json() "],"

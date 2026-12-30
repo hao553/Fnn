@@ -170,6 +170,20 @@
   .add-row select option{background:#10151f; color:#eef1f7}
   .add-row button{appearance:none; border:0; border-radius:10px; background:var(--accent); color:#08111a; font-family:inherit; font-size:12.5px; font-weight:700; cursor:pointer}
   .clear-row{display:flex; justify-content:flex-end; margin-top:10px}
+  /* 扩展模块 */
+  .ext-row{display:flex; align-items:center; gap:10px; padding:10px; border:1px solid rgba(255,255,255,.07); border-radius:12px; background:rgba(255,255,255,.025)}
+  .ext-row + .ext-row{margin-top:6px}
+  .ext-badge{flex:none; font-size:9.5px; font-weight:700; letter-spacing:.04em; padding:3px 7px; border-radius:7px; background:rgba(90,169,255,.16); color:#8cc4ff; border:1px solid rgba(90,169,255,.35)}
+  .ext-badge.mem{background:rgba(61,220,151,.14); color:#7fe7bb; border-color:rgba(61,220,151,.32)}
+  .ext-info{flex:1; min-width:0}
+  .ext-name{font-size:12.5px; font-weight:650; color:#eef2f9}
+  .ext-sub{font-size:10.5px; color:#77819a; margin-top:2px}
+  .ext-del{appearance:none; flex:none; border:1px solid rgba(255,92,108,.35); background:rgba(255,92,108,.1); color:#ff9aa4; font-family:inherit; font-size:10.5px; border-radius:9px; padding:6px 9px; cursor:pointer}
+  .ext-add{display:grid; grid-template-columns:1fr 84px; gap:6px; margin-top:10px}
+  .ext-add input{width:100%; min-width:0; font-family:inherit; font-size:12px; color:var(--text); background:#0b1018; border:1px solid rgba(255,255,255,.1); border-radius:10px; padding:9px 10px; outline:none}
+  .ext-add input::placeholder{color:#4f5870}
+  .ext-add input:focus{border-color:var(--accent)}
+  .ext-add button{appearance:none; border:0; border-radius:10px; background:var(--accent); color:#08111a; font-family:inherit; font-size:12.5px; font-weight:700; cursor:pointer}
   .linkbtn{appearance:none; background:transparent; border:0; padding:6px 0; font-family:inherit; font-size:11px; color:#7b859b; cursor:pointer; text-decoration:underline; text-decoration-color:rgba(255,255,255,.18); text-underline-offset:3px}
   .linkbtn:active{color:#ff9aa4}
   .linkbtn:disabled{opacity:.35; cursor:default; pointer-events:none}
@@ -274,14 +288,15 @@
         <div class="benchbar" id="benchbar"><div class="benchbar-fill" id="bench-fill"></div></div>
       </div>
 
-      <div class="card">
+      <div class="card" id="thread-card">
         <div class="card-head">
-          <div class="card-title" data-en="Built-in thread scheduling">内置线程调度</div>
-          <button type="button" class="switch" id="thread-switch" aria-label="内置线程调度开关" data-en-aria="Built-in thread scheduling switch"></button>
+          <div class="card-title" data-en="Thread scheduling extension">线程调度</div>
+          <button type="button" class="switch" id="thread-switch" aria-label="线程调度开关" data-en-aria="Thread scheduling switch"></button>
         </div>
-        <p class="note" data-en="Experimental, off by default. Two-level split (little-core cluster vs shared big-core pool): key threads (MAIN/RENDER) enter the shared big-core pool immediately, unknown threads are observed for 2s (250ms ticks sampling), WORK/UNKNOWN-small threads may temporarily enter the pool on a 500ms spike (peak ≥60% or ≥20 wakeups), LOW (GC/audio/AGC/binder) never gets big cores. When on, Fnn applies cpuset groups and thread affinity itself. If a game stutters or drops frames, turn it off: cpuset writes and thread binding are skipped and the baseline is restored. You can then use the thread part of an external module (fas-rs / Uperf / Scene etc.), but do NOT also enable an external CPU frequency scheduler at the same time; CPU, GPU, display and memory stay managed by Fnn. When in-game shader compilation is slow, start the Compile window below manually (300s default: workers use all cores, LOW stays on little cores, exits early on low load).">实验性功能，默认关闭。两级分级（小核簇 vs 共享大核池）：关键线程（MAIN/RENDER）即时共享大核，未知线程观察 2s（250ms 采样），WORK/UNKNOWN-small 按 500ms 短窗尖峰（峰值≥60% 或唤醒≥20）临时补漏，LOW（GC/音频/AGC/binder）永不升大核。开启时由 Fnn 写入 cpuset 分组并绑定线程；内置线程尚未适配所有游戏，遇到掉帧/卡顿时关闭即可：不再写 cpuset、不绑定线程并恢复基线，可改用外部线程模块（fas-rs / Uperf / Scene 等）的线程部分，但不要再同时开启外部 CPU 频率调度；CPU / GPU / 显示 / 内存仍由 Fnn 调节。游戏内编译着色器慢时可在下方手动开启「编译窗口」（默认 300 秒，窗口内工作线程放开全核、LOW 仍小核，连续低载自动退出）。</p>
+        <p class="note" id="thread-missing" hidden data-en="Thread extension not installed. Enter the full path of Fnn-ext-thread-v1.0.0.zip in the Extension modules card below and tap Add extension, or run sched ext install &lt;zip&gt; in a root terminal. The core still handles CPU/GPU/display/touch.">未安装线程调度扩展。在页面下方「扩展模块」卡片填入 <code>Fnn-ext-thread-v1.0.0.zip</code> 的完整路径并点「添加扩展」，或在 root 终端执行 <code>sched ext install &lt;zip&gt;</code>。核心仍正常调节 CPU / GPU / 显示 / 触控。</p>
+        <p class="note" id="thread-note" data-en="Experimental, off by default. Two-level split (little-core cluster vs shared big-core pool): key threads (MAIN/RENDER) enter the shared big-core pool immediately, unknown threads are observed for 2s (250ms ticks sampling), WORK/UNKNOWN-small threads may temporarily enter the pool on a 500ms spike (peak ≥60% or ≥20 wakeups), LOW (GC/audio/AGC/binder) never gets big cores. When on, Fnn applies cpuset groups and thread affinity itself. If a game stutters or drops frames, turn it off: cpuset writes and thread binding are skipped and the baseline is restored. You can then use the thread part of an external module (fas-rs / Uperf / Scene etc.), but do NOT also enable an external CPU frequency scheduler at the same time; CPU, GPU, display and memory stay managed by Fnn. In-game shader compilation is detected automatically and opens the Compile window below (on by default: active threads named with shader/compile/spirv hints, or ≥3 WORK/unknown threads under sustained parallel load for 2 rounds; workers use all cores, LOW stays on little cores, exits early on low load); you can also start / stop it manually (300s default; `sched compile off` suppresses auto for the current app).">实验性功能，默认关闭。两级分级（小核簇 vs 共享大核池）：关键线程（MAIN/RENDER）即时共享大核，未知线程观察 2s（250ms 采样），WORK/UNKNOWN-small 按 500ms 短窗尖峰（峰值≥60% 或唤醒≥20）临时补漏，LOW（GC/音频/AGC/binder）永不升大核。开启时由 Fnn 写入 cpuset 分组并绑定线程；内置线程尚未适配所有游戏，遇到掉帧/卡顿时关闭即可：不再写 cpuset、不绑定线程并恢复基线，可改用外部线程模块（fas-rs / Uperf / Scene 等）的线程部分，但不要再同时开启外部 CPU 频率调度；CPU / GPU / 显示 / 内存仍由 Fnn 调节。游戏内编译着色器会自动识别并在下方开启「编译窗口」（默认开：顶层线程名出现 shader/compile/spirv 等特征且活跃，或 ≥3 个 WORK/未知线程并行高载连续 2 轮；窗口内工作线程放开全核、LOW 仍小核，连续低载自动退出）；也可手动开启 / 结束（默认 300 秒，`sched compile off` 当前应用不再自动开启）。</p>
         <div class="card-foot" id="thread-engine-foot"></div>
-        <div class="compile-row">
+        <div class="compile-row" id="compile-row">
           <button type="button" class="ghost sm" id="compile-on" data-en="Start compile window">开启编译窗口</button>
           <button type="button" class="ghost sm" id="compile-off" data-en="Stop window">结束窗口</button>
           <span class="compile-state" id="compile-state"></span>
@@ -297,19 +312,31 @@
         <div class="card-foot" data-en="min rounds up / max rounds down; explicit MHz targets take priority (falls back to the highest step not above the target) · recalculated after editing &lt;code&gt;profiles/*.conf&lt;/code&gt;">min 向上取档 / max 向下取档；显式 MHz 目标优先（无精确档时取不超过目标的最高档）· 改 <code>profiles/*.conf</code> 后自动重算</div>
       </div>
 
-      <div class="card">
+      <div class="card" id="mem-card">
         <div class="card-head">
           <div class="card-title" data-en="Memory tuning">内存微调</div>
           <div class="hint" id="mem-hint">—</div>
         </div>
+        <p class="note" id="mem-missing" hidden data-en="Memory extension not installed. Enter the full path of Fnn-ext-mem-v1.0.0.zip in the Extension modules card below and tap Add extension, or run sched ext install &lt;zip&gt; in a root terminal. Without it, /proc/sys/vm stays at system defaults.">未安装内存优化扩展。在页面下方「扩展模块」卡片填入 <code>Fnn-ext-mem-v1.0.0.zip</code> 的完整路径并点「添加扩展」，或在 root 终端执行 <code>sched ext install &lt;zip&gt;</code>。未安装时 /proc/sys/vm 保持系统默认，核心仍提供容量/颗粒/zram 基础信息。</p>
         <div class="mem-grid" id="mem-grid"></div>
         <div class="card-foot" id="mem-foot"></div>
       </div>
-    </section>
 
-    <!-- ============ 显示 ============ -->
-    <section class="page" id="page-display">
-      <div class="card">
+      <div class="card" id="ext-card">
+        <div class="card-head">
+          <div class="card-title" data-en="Extension modules">扩展模块</div>
+          <div class="hint" data-en="Thread / Memory add-ons">线程 / 内存扩展</div>
+        </div>
+        <p class="note" data-en="Thread scheduling and memory tuning are add-on packages managed inside the Fnn core (no extra entries in the module list). Enter the full path of an extension zip below and tap Add extension; it installs immediately. The core keeps handling CPU/GPU/display/touch without them.">线程调度与内存优化是可单独添加的扩展包，统一在 Fnn 核心内管理（模块列表不会多出条目）。在下方填入扩展 zip 的完整路径并点「添加扩展」即可安装；未安装时核心照常调节 CPU / GPU / 显示 / 触控。</p>
+        <div id="ext-list"></div>
+        <div class="ext-add">
+          <input id="ext-path" placeholder="/sdcard/Download/Fnn-ext-thread-v1.0.0.zip" data-en-ph="/sdcard/Download/Fnn-ext-thread-v1.0.0.zip" spellcheck="false" autocomplete="off">
+          <button type="button" id="ext-install" data-en="Add">添加扩展</button>
+        </div>
+        <div class="card-foot" id="ext-foot" data-en="Supported: Fnn-ext-thread-v1.0.0.zip (thread) and Fnn-ext-mem-v1.0.0.zip (memory); you can also run sched ext install &lt;zip&gt; in a root terminal.">支持 <code>Fnn-ext-thread-v1.0.0.zip</code>（线程）与 <code>Fnn-ext-mem-v1.0.0.zip</code>（内存）；也可在 root 终端执行 <code>sched ext install &lt;zip&gt;</code>。</div>
+      </div>
+
+<div class="card">
         <div class="card-head">
           <div>
             <div class="card-title" data-en="Refresh rate">刷新率</div>
@@ -390,17 +417,6 @@
 
       <div class="card">
         <div class="card-head">
-          <div>
-            <div class="card-title" data-en="Update">版本更新</div>
-            <div class="sub" id="upd-cur">当前版本 —</div>
-          </div>
-          <button type="button" class="ghost sm" id="upd-check" data-en="Check for updates">检查更新</button>
-        </div>
-        <div id="upd-body"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
           <div class="card-title" data-en="Runtime log">运行日志</div>
           <div class="hint" data-en="tail of log/sched.log">log/sched.log 末尾</div>
         </div>
@@ -416,6 +432,21 @@
         <button type="button" class="danger-btn" id="restore-btn" data-en="Restore baseline (sched restore)">恢复基线（sched restore）</button>
       </div>
 
+    </section>
+
+    <!-- ============ 我的 ============ -->
+    <section class="page" id="page-mine">
+      <div class="card" id="mine-project" role="button" tabindex="0">
+        <div class="card-head">
+          <div>
+            <div class="card-title" data-en="My project">我的项目</div>
+            <div class="sub">hao553 · <span data-en="tap to open my project">点击即进入我的项目</span></div>
+          </div>
+          <button type="button" class="ghost sm" id="open-project" data-en="Open">进入项目</button>
+        </div>
+        <p class="note" data-en="Fnn is open source on GitHub: tap this card to open https://github.com/hao553/Fnn.">Fnn 已开源在 GitHub：点击本卡片即可进入我的项目 <code>hao553/Fnn</code>。</p>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <div class="card-title" data-en="Language">语言</div>
@@ -429,8 +460,19 @@
 
       <div class="card">
         <div class="card-head">
+          <div>
+            <div class="card-title" data-en="Update">版本更新</div>
+            <div class="sub" id="upd-cur">当前版本 —</div>
+          </div>
+          <button type="button" class="ghost sm" id="upd-check" data-en="Check for updates">检查更新</button>
+        </div>
+        <div id="upd-body"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
           <div class="card-title" data-en="Testing &amp; feedback">测试与反馈</div>
-          <div class="hint" id="fb-ver">Fnn v1.2.2</div>
+          <div class="hint" id="fb-ver">Fnn v2.0.0</div>
         </div>
         <p class="note" data-en="Testing, new-device adaptation or bug reports: &lt;strong&gt;861741279@qq.com&lt;/strong&gt;">测试、新机型适配或问题反馈请联系：<strong>861741279@qq.com</strong></p>
       </div>
@@ -442,10 +484,6 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 17a7.5 7.5 0 1 1 15 0"/><path d="M12 13.5 15.2 9.2"/><circle cx="12" cy="13.5" r="1.2" fill="currentColor" stroke="none"/></svg>
       <span data-en="Perf">调度</span>
     </button>
-    <button type="button" class="tab" data-tab="display">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.6"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></svg>
-      <span data-en="Display">显示</span>
-    </button>
     <button type="button" class="tab" data-tab="apps">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></svg>
       <span data-en="Apps">应用</span>
@@ -453,6 +491,10 @@
     <button type="button" class="tab" data-tab="status">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11"/><circle cx="4.4" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="4.4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.4" cy="17.5" r="1" fill="currentColor" stroke="none"/></svg>
       <span data-en="Status">状态</span>
+    </button>
+    <button type="button" class="tab" data-tab="mine">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.2" r="3.6"/><path d="M4.8 20c.7-3.5 3.5-5.6 7.2-5.6s6.5 2.1 7.2 5.6"/></svg>
+      <span data-en="Mine">我的</span>
     </button>
   </nav>
 
@@ -585,7 +627,8 @@
     return parts.length ? parts.join(' · ') : L('系统默认', 'system default');
   }
   function threadBrief(t){
-    if (!t || !t.enabled) return L('未启用', 'Disabled');
+    if (!t) return L('未安装线程扩展', 'Thread extension not installed');
+    if (!t.enabled) return L('未启用', 'Disabled');
     if (t.mode === 'auto'){
       var s = L('自动选核', 'Auto-select') + (t.target ? L(' · 前台 ', ' · foreground ') + t.target : '');
       if (Number(t.rules) > 0) s += L(' · 固定规则 ', ' · fixed rules ') + t.rules + L(' 条', '');
@@ -896,8 +939,10 @@
           '; thread affinity: top-app ' + cpusetSpec(p.cpuset.top_app) +
           ', foreground ' + cpusetSpec(p.cpuset.foreground) + ', background ' + cpusetSpec(p.cpuset.background));
       }
-      if (DATA.switches && DATA.switches.thread === false){
-        cset += L('；内置线程调度已关闭（cpuset 与线程交给你自己的模块）', '; built-in thread scheduling off (cpuset and threads left to your own module)');
+      if (!DATA.thread){
+        cset += L('；未安装线程调度扩展（cpuset 与线程保持系统默认）', '; thread extension not installed (cpuset and threads stay at system default)');
+      } else if (DATA.switches && DATA.switches.thread === false){
+        cset += L('；线程调度扩展已关闭（cpuset 与线程交给你自己的模块）', '; thread extension off (cpuset and threads left to your own module)');
       } else if (DATA.thread && DATA.thread.enabled){
         if (DATA.thread.mode === 'auto'){
           cset += L('；线程自动选核已启用' + (Number(DATA.thread.rules) > 0 ? '（含固定规则 ' + DATA.thread.rules + ' 条）' : ''),
@@ -936,11 +981,18 @@
       }
     }
 
+    var hasThread = !!DATA.thread;
     var thOn = !!(DATA.switches && DATA.switches.thread);
     var thBtn = $('thread-switch');
     if (thBtn) thBtn.classList.toggle('on', thOn);
+    var thNote = $('thread-note'), thMissing = $('thread-missing'), thFoot = $('thread-engine-foot'), cpRow = $('compile-row');
+    if (thBtn) thBtn.hidden = !hasThread;
+    if (thNote) thNote.hidden = !hasThread;
+    if (thFoot) thFoot.hidden = !hasThread;
+    if (cpRow) cpRow.hidden = !hasThread;
+    if (thMissing) thMissing.hidden = hasThread;
     setText('thread-engine-foot', thOn
-      ? L('当前：内置线程调度开启（实验性 · cpuset 分组 + 线程亲和性由 Fnn 接管；异常游戏可在应用页设为「不接管线程」）', 'Now: on (experimental · cpuset groups and thread affinity managed by Fnn; set abnormal games to "Threads: off" on the Apps page)')
+      ? L('当前：线程调度扩展开启（实验性 · cpuset 分组 + 线程亲和性由 Fnn 接管；异常游戏可在应用页设为「不接管线程」）', 'Now: on (experimental · cpuset groups and thread affinity managed by Fnn; set abnormal games to "Threads: off" on the Apps page)')
       : L('当前：已关闭（默认 · 不写 cpuset、不绑定线程，支持接入 fas-rs / Uperf / Scene 等外部线程模块，勿与外部 CPU 频率调度同时开启）', 'Now: off (default · no cpuset writes, no thread binding; compatible with external thread modules such as fas-rs / Uperf / Scene, do not run an external CPU frequency scheduler at the same time)'));
 
     var cp = DATA.thread && DATA.thread.compile;
@@ -953,9 +1005,13 @@
     if (cpOnBtn) cpOnBtn.disabled = !thOn;
     if (cpOffBtn) cpOffBtn.disabled = !cpActive;
     if (cpState){
-      cpState.textContent = cpActive
-        ? L('编译窗口开启中：约剩 ' + cpRemain + ' 秒（目标 ' + cp.pkg + '）· 窗口内工作线程全核 [0-7]、LOW 仍小核、关键线程共享大核', 'Compile window on: ~' + cpRemain + 's left (target ' + cp.pkg + ') · workers use all cores [0-7], LOW stays on little cores, key threads share big cores')
-        : L('编译窗口：关（手动开启，默认 300 秒；游戏内编译着色器慢时用，工作线程临时全核，连续低载或到点自动退出）', 'Compile window: off (manual, 300s default; use when in-game shader compilation is slow — workers temporarily use all cores, exits early on low load or timeout)');
+      if (cpActive){
+        var cpAuto = cp.src === 'auto';
+        cpState.textContent = (cpAuto ? L('自动识别到着色器编译，编译窗口已开启：约剩 ', 'Shader compilation detected — compile window opened automatically: ~') : L('编译窗口开启中：约剩 ', 'Compile window on: ~'))
+          + cpRemain + L(' 秒（目标 ', 's left (target ') + cp.pkg + L('）· 工作线程全核 [0-7]、LOW 仍小核、关键线程共享大核', ') · workers use all cores [0-7], LOW stays on little cores, key threads share big cores');
+      } else {
+        cpState.textContent = L('编译窗口：关（默认自动识别着色器编译：特征线程名活跃或多 WORK 并行高载突发时自动开启；也可手动开启，默认 300 秒；工作线程临时全核，连续低载或到点自动退出）', 'Compile window: off (shader compilation is detected automatically — active shader/compile threads or a multi-worker high-load burst; manual start also available, 300s default — workers temporarily use all cores, exits early on low load or timeout)');
+      }
     }
 
     var little = p.little || {}, big = p.big || {}, gpu = p.gpu || {};
@@ -974,18 +1030,29 @@
       freqRow(L('大核集群', 'Big cluster'), 'CPU BIG', big, (cpu.big || {}).range, fmtCpuRange(big), bTags) +
       freqRow('GPU', 'KGSL / devfreq', gpu, (cpu.gpu || {}).range, fmtGpuRange(gpu), gTags));
 
-    var vm = p.vm || [];
-    setHTML('mem-grid', MEM_KEYS.map(function(k, idx){
-      var v = vm[idx];
-      var isEmpty = (v === '' || v == null);
-      return '<div class="mem-item"><span class="mem-k">' + k + '</span>' +
-        (isEmpty ? '<span class="mem-v dim">' + esc(L('系统默认', 'System default')) + '</span>' : '<span class="mem-v">' + esc(String(v)) + '</span>') +
-      '</div>';
-    }).join(''));
-    setText('mem-hint', (DATA.mem.total_gib || '?') + ' GiB · ' + (DATA.mem.capacity_gb || '?') + L('GB 档 · ', 'GB tier · ') +
-      (DATA.mem.vendor || L('颗粒未检测到', 'NAND vendor not detected')));
-    setText('mem-foot', L('当前生效：' + (DATA.mem.applied || '无记录') + ' · 不改 zram 容量、不清缓存、不杀后台',
-      'Active: ' + (DATA.mem.applied || 'none') + ' · does not resize zram, drop caches or kill background apps'));
+    var memMissing = $('mem-missing'), memGrid = $('mem-grid'), memFoot = $('mem-foot');
+    if (!DATA.mem){
+      if (memMissing) memMissing.hidden = false;
+      if (memGrid) memGrid.hidden = true;
+      if (memFoot) memFoot.hidden = true;
+      setText('mem-hint', L('未安装内存优化扩展', 'Memory extension not installed'));
+    } else {
+      if (memMissing) memMissing.hidden = true;
+      if (memGrid) memGrid.hidden = false;
+      if (memFoot) memFoot.hidden = false;
+      var vm = p.vm || [];
+      setHTML('mem-grid', MEM_KEYS.map(function(k, idx){
+        var v = vm[idx];
+        var isEmpty = (v === '' || v == null);
+        return '<div class="mem-item"><span class="mem-k">' + k + '</span>' +
+          (isEmpty ? '<span class="mem-v dim">' + esc(L('系统默认', 'System default')) + '</span>' : '<span class="mem-v">' + esc(String(v)) + '</span>') +
+        '</div>';
+      }).join(''));
+      setText('mem-hint', (DATA.mem.total_gib || '?') + ' GiB · ' + (DATA.mem.capacity_gb || '?') + L('GB 档 · ', 'GB tier · ') +
+        (DATA.mem.vendor || L('颗粒未检测到', 'NAND vendor not detected')));
+      setText('mem-foot', L('当前生效：' + (DATA.mem.applied || '无记录') + ' · 不改 zram 容量、不清缓存、不杀后台',
+        'Active: ' + (DATA.mem.applied || 'none') + ' · does not resize zram, drop caches or kill background apps'));
+    }
   }
 
   /* ---------------- 渲染：显示页 ---------------- */
@@ -1150,7 +1217,7 @@
       '</div>' +
       '<div class="rule-sels">' +
         '<select class="rule-mode" data-pkg="' + esc(pkg) + '" aria-label="' + esc(L(pkg + ' 的模式', 'Mode for ' + pkg)) + '">' + opts + '</select>' +
-        '<select class="rule-thread" data-pkg="' + esc(pkg) + '" aria-label="' + esc(L(pkg + ' 的线程接管', 'Thread policy for ' + pkg)) + '">' + ntOpts + '</select>' +
+        (DATA.thread ? '<select class="rule-thread" data-pkg="' + esc(pkg) + '" aria-label="' + esc(L(pkg + ' 的线程接管', 'Thread policy for ' + pkg)) + '">' + ntOpts + '</select>' : '') +
       '</div>' +
     '</div>';
   }
@@ -1281,7 +1348,7 @@
     });
   }
   function safeUpdUrl(u){
-    return /^https:\/\/github\.com\/hao553\/Fnn\/[A-Za-z0-9._~\-\/]+$/.test(String(u || ''));
+    return /^https:\/\/github\.com\/hao553\/Fnn(?:\/[A-Za-z0-9._~\-\/]*)?$/.test(String(u || ''));
   }
   async function openExternal(url){
     if (!safeUpdUrl(url)){ toast(L('链接不合法', 'Invalid link')); return; }
@@ -1370,7 +1437,7 @@
     var ver = String(UPD.latest || '').replace(/^v/i, '');
     var html = '';
     if (UPD.state === 'idle'){
-      html = '<div class="upd-state">' + esc(L('点右上角按钮查询 GitHub 上是否有新版本发布。也可以先在状态页确认当前版本，再检查更新。',
+      html = '<div class="upd-state">' + esc(L('点右上角按钮查询 GitHub 上是否有新版本发布。也可以先在本页确认当前版本，再检查更新。',
         'Tap the button on the right to check GitHub for a new release.')) + '</div>';
     } else if (UPD.state === 'checking'){
       html = '<div class="upd-state">' + esc(L('正在查询 GitHub Releases…', 'Querying GitHub Releases…')) + '</div>';
@@ -1398,7 +1465,12 @@
   function renderStatus(){
     var st = DATA.state, sw = DATA.switches;
     var mode = appliedMode();
-    var mem = DATA.mem || {}, cpu = DATA.cpu || {};
+    var mem = DATA.mem || null, cpu = DATA.cpu || {};
+    var exts = DATA.extensions || [];
+    var extTxt = exts.length ? exts.map(function(e){
+      return e.id + ' v' + e.version + L('（', ' (') + (e.kind === 'thread' ? L('线程', 'thread') : L('内存', 'memory')) +
+        (e.compatible === false ? L('，不兼容', ', incompatible') : '') + '）';
+    }).join(' · ') : L('未安装', 'none');
     var rows = [
       [L('当前模式', 'Current mode'), mode ? modePhrase(mode) + (st.mode_target && st.mode_target !== mode ? L('（目标 ' + st.mode_target + '）', ' (target ' + st.mode_target + ')') : '') : L('未初始化', 'Not initialized')],
       [L('平台', 'Platform'), (platName() || '—') + (DATA.platform.id ? L('（' + DATA.platform.id + '）', ' (' + DATA.platform.id + ')') : '')],
@@ -1407,14 +1479,18 @@
       ['GPU', liveGpuText(cpu.gpu)],
       [L('刷新率', 'Refresh rate'), sw.refresh ? ((DATA.refresh && DATA.refresh.applied) || L('已开启', 'On')) : L('已关闭', 'Off')],
       [L('触控采样率', 'Touch sampling rate'), sw.touch ? ((DATA.touch && DATA.touch.applied) || L('已开启', 'On')) : L('已关闭', 'Off')],
-      [L('内存', 'Memory'), (mem.total_gib || '?') + L(' GiB（', ' GiB (') + (mem.capacity_gb || '?') + L('GB 档）· 颗粒 ', 'GB tier) · NAND ') + (mem.vendor || L('未检测到', 'not detected')) + (mem.zram ? ' · ' + mem.zram : '')],
-      [L('内存微调', 'Memory tuning'), mem.applied || '—'],
-      [L('线程亲和性', 'Thread affinity'), cpusetBrief(DATA.cpuset)],
-      [L('线程调度', 'Thread scheduling'), (sw.thread === false) ? L('已关闭（使用外部线程模块）', 'Off (external thread module)') : threadBrief(DATA.thread)],
+      [L('内存', 'Memory'), mem ? ((mem.total_gib || '?') + L(' GiB（', ' GiB (') + (mem.capacity_gb || '?') + L('GB 档）· 颗粒 ', 'GB tier) · NAND ') + (mem.vendor || L('未检测到', 'not detected')) + (mem.zram ? ' · ' + mem.zram : '')) : L('未安装内存优化扩展', 'Memory extension not installed')],
+      [L('内存微调', 'Memory tuning'), mem ? (mem.applied || '—') : L('未安装内存扩展', 'Memory extension not installed')],
+      [L('线程亲和性', 'Thread affinity'), DATA.thread ? cpusetBrief(DATA.cpuset) : L('未安装线程扩展', 'Thread extension not installed')],
+      [L('线程调度', 'Thread scheduling'), !DATA.thread ? L('未安装线程扩展', 'Thread extension not installed') : ((sw.thread === false) ? L('已关闭（使用外部线程模块）', 'Off (external thread module)') : threadBrief(DATA.thread))],
       [L('应用独立模式', 'Per-app modes'), (sw.app ? L('开启', 'On') : L('关闭', 'Off')) + ' · ' + Math.max((DATA.apps || []).length, (DATA.installed || []).length) + L(' 个应用', ' apps') + (st.app_skip === '*' ? L(' · 已手动锁定（全局模式优先）', ' · manually locked (global mode wins)') : '') + (st.app_active ? L(' · 接管中 ', ' · active ') + (appLabel(st.app_active) || st.app_active) : '')],
-      [L('调度引擎', 'Scheduler engine'), (sw.thread === false)
-        ? L('内置调频 + 外部线程模块（内置线程调度已关闭）', 'Built-in scaling + external thread module (built-in thread scheduling off)')
-        : L('内置（不依赖 fas-rs / Uperf / Scene）', 'Built-in (no fas-rs / Uperf / Scene)')],
+      [L('调度引擎', 'Scheduler engine'), !DATA.thread
+        ? L('核心内置调频（CPU / GPU / 显示 / 触控）+ 未安装线程扩展', 'Core scaling (CPU / GPU / display / touch) + no thread extension')
+        : ((sw.thread === false)
+          ? L('核心内置调频 + 外部线程模块（线程扩展已关闭）', 'Core scaling + external thread module (thread extension off)')
+          : L('核心内置调频 + Fnn 线程扩展（不依赖 fas-rs / Uperf / Scene）', 'Core scaling + Fnn thread extension (no fas-rs / Uperf / Scene)'))],
+      [L('扩展接口', 'Extension API'), 'EXT_API ' + (DATA.ext_api || 1) + L(' · 第三方接入见 docs/ext-api.md', ' · third-party docs: docs/ext-api.md')],
+      [L('已安装扩展', 'Installed extensions'), extTxt],
       [L('守护进程', 'Daemon'), st.daemon_running ? L('运行中（pid ' + st.daemon_pid + '）', 'Running (pid ' + st.daemon_pid + ')') : L('未运行', 'Not running')],
       [L('守护重写', 'Guard rewrite'), (sw.guard ? L('开', 'On') : L('关', 'Off')) + (sw.guard_lock_freq ? L(' · 含 min/max 频率', ' · including min/max freq') : L(' · 仅 governor / schedutil', ' · governor / schedutil only'))]
     ];
@@ -1426,18 +1502,65 @@
     setHTML('logs', tail.length
       ? tail.map(function(l){ return '<div class="log-raw">' + esc(l) + '</div>'; }).join('')
       : '<div class="ops-empty">' + esc(L('暂无日志', 'No logs yet')) + '</div>');
+  }
+
+  function renderMine(){
     var fb = $('fb-ver');
-    if (fb) textOf(fb, 'Fnn v' + (DATA.version || '?'));
+    if (fb) textOf(fb, 'Fnn v' + ((DATA && DATA.version) || '?'));
     renderUpdate();
+  }
+
+  function extName(id){
+    if (id === 'thread') return L('Fnn 线程模块', 'Fnn Thread Module');
+    if (id === 'mem') return L('Fnn 内存优化模块', 'Fnn Memory Optimizer');
+    return id;
+  }
+  function extKindLabel(kind){
+    if (kind === 'thread') return L('线程扩展', 'Thread extension');
+    if (kind === 'mem') return L('内存扩展', 'Memory extension');
+    return kind || L('扩展', 'Extension');
+  }
+  function renderExts(){
+    var list = $('ext-list');
+    if (!list) return;
+    var exts = (DATA && DATA.extensions) || [];
+    if (!exts.length){
+      setHTML('ext-list', '<div class="ops-empty">' + esc(L('尚未添加扩展', 'No extensions added yet')) + '</div>');
+      return;
+    }
+    setHTML('ext-list', exts.map(function(e){
+      var ok = e.compatible !== false;
+      var badge = (e.kind === 'mem') ? 'MEM' : 'THREAD';
+      var sub = extKindLabel(e.kind) + (ok ? L(' · 已启用', ' · enabled') : L(' · 不兼容：', ' · incompatible: ') + (e.reason || ''));
+      return '<div class="ext-row">' +
+        '<span class="ext-badge' + (e.kind === 'mem' ? ' mem' : '') + '">' + esc(badge) + '</span>' +
+        '<div class="ext-info"><div class="ext-name">' + esc(extName(e.id)) + ' <span style="font-weight:500;color:#77819a">v' + esc(e.version || '?') + '</span></div>' +
+        '<div class="ext-sub">' + esc(sub) + '</div></div>' +
+        '<button type="button" class="ext-del" data-ext-del="' + esc(e.id) + '">' + esc(L('移除', 'Remove')) + '</button>' +
+      '</div>';
+    }).join(''));
+  }
+  async function installExt(){
+    if (!BRIDGE || BUSY) return;
+    var input = $('ext-path');
+    var path = String((input && input.value) || '').trim();
+    if (!path){
+      toast(L('请先填入扩展 zip 的完整路径', 'Enter the full path of the extension zip first'));
+      return;
+    }
+    if (path === 'thread') path = '/sdcard/Download/Fnn-ext-thread-v1.0.0.zip';
+    else if (path === 'mem') path = '/sdcard/Download/Fnn-ext-mem-v1.0.0.zip';
+    var ok = await runAction('ext install ' + shq(path), L('扩展已添加', 'Extension added'));
+    if (ok && input) input.value = '';
   }
 
   // 只渲染当前页签；切换页签时再重渲染对应页，避免每 10 秒全量重建四页 DOM
   function render(){
     if (!DATA) return;
     renderHead();
-    if (ACTIVE_TAB === 'perf') renderPerf();
-    else if (ACTIVE_TAB === 'display') renderDisplay();
+    if (ACTIVE_TAB === 'perf'){ renderPerf(); renderDisplay(); renderExts(); }
     else if (ACTIVE_TAB === 'apps') renderApps();
+    else if (ACTIVE_TAB === 'mine'){ renderMine(); }
     else {
       renderStatus();
       var lg = $('logs');
@@ -1507,7 +1630,7 @@
     $('compile-off').addEventListener('click', function(){
       if (!BRIDGE || !DATA) return;
       runAction('compile off', function(){
-        return L('编译窗口已关闭（恢复两级分级）', 'Compile window off (two-level split restored)');
+        return L('编译窗口已关闭（当前应用不再自动开启，切到其他应用后恢复）', 'Compile window off (auto start suppressed for this app until you switch away)');
       });
     });
 
@@ -1644,6 +1767,28 @@
         function(){
           runAction('restore', L('已恢复基线', 'Baseline restored'));
         });
+    });
+
+    $('ext-install').addEventListener('click', installExt);
+    $('ext-path').addEventListener('keydown', function(e){
+      if (e.key === 'Enter'){ e.preventDefault(); installExt(); }
+    });
+    $('ext-list').addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('[data-ext-del]') : null;
+      if (!b || !BRIDGE || BUSY) return;
+      var id = b.dataset.extDel || '';
+      if (!id) return;
+      confirmClick(b,
+        function(){ return L('移除', 'Remove'); },
+        L('确认移除', 'Confirm'),
+        function(){
+          runAction('ext remove ' + shq(id), L('扩展已移除', 'Extension removed'));
+        });
+    });
+
+    var mineCard = $('mine-project');
+    if (mineCard) mineCard.addEventListener('click', function(){
+      openExternal('https://github.com/hao553/Fnn');
     });
 
     $('upd-check').addEventListener('click', function(){

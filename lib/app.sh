@@ -102,6 +102,21 @@ app_auto_effective() {
   esac
 }
 
+# 规则变更瞬间打时间戳：守护进程与前台命令并发轮询时，避免把「刚改规则、模式尚未切完」
+# 的中间状态误判为手动锁定（写 app_skip 后一直不接管）。
+app_rules_touch() {
+  printf '%s' "$(date +%s)" > "$STATE_APP_RULES_TOUCH" 2>/dev/null
+}
+
+app_rules_recent() {
+  local _ts _now
+  [ -f "$STATE_APP_RULES_TOUCH" ] || return 1
+  _ts=$(read_val "$STATE_APP_RULES_TOUCH")
+  is_uint "$_ts" || return 1
+  _now=$(date +%s)
+  [ "$_now" -ge "$_ts" ] && [ $((_now - _ts)) -le 6 ]
+}
+
 # 扫描用户层（三方）已安装应用，写 state/app_installed（每行一个包名，去重排序）
 # 输出扫描到的数量；只列第三方（pm list packages -3），不列系统预装应用。
 app_scan() {
@@ -251,21 +266,26 @@ app_poll() {
     printf '%s' "$_fg" > "$STATE_APP_FG"
     rm -f "$STATE_APP_SKIP"
     _skip=""
+    type ext_on_app_change_all >/dev/null 2>&1 && ext_on_app_change_all target-change "$_fg" "${_mapped:-}"
 
     # 离开之前被规则接管的 App
     if [ -n "$_active" ] && [ "$_active" != "$_fg" ]; then
       if [ -n "$_mapped" ]; then
         # 两个都命中规则的应用之间直接切换，保留最初的返回模式
         printf '%s' "$_fg" > "$STATE_APP_ACTIVE"
+        type ext_on_app_change_all >/dev/null 2>&1 && ext_on_app_change_all leave "$_active" "$_mapped"
         if [ "$_applied" != "$_mapped" ]; then
           [ -n "$_ret" ] || printf '%s' "$_applied" > "$STATE_APP_RETURN"
           log "app: 前台 $_fg 命中规则 → 切到 $_mapped（来自 $_active）"
           apply_mode "$_mapped" "app:$_fg" >/dev/null 2>&1
+        else
+          type ext_on_app_change_all >/dev/null 2>&1 && ext_on_app_change_all enter "$_fg" "$_mapped"
         fi
         return 0
       fi
 
       rm -f "$STATE_APP_ACTIVE" "$STATE_APP_RETURN"
+      type ext_on_app_change_all >/dev/null 2>&1 && ext_on_app_change_all leave "$_active" ""
       _active=""
       if mode_is_valid "$_ret" && [ -n "$_applied" ] && [ "$_applied" != "$_ret" ]; then
         log "app: 离开应用，恢复进入前的模式 $_ret"
@@ -276,6 +296,7 @@ app_poll() {
 
     # 新前台命中规则
     if [ -n "$_mapped" ]; then
+      type ext_on_app_change_all >/dev/null 2>&1 && ext_on_app_change_all enter "$_fg" "$_mapped"
       if [ "$_applied" != "$_mapped" ]; then
         [ -n "$_ret" ] || printf '%s' "$_applied" > "$STATE_APP_RETURN"
         printf '%s' "$_fg" > "$STATE_APP_ACTIVE"
@@ -297,6 +318,8 @@ app_poll() {
   # 仍是规则接管的 App，但模式被手动 / 超时改了 → 暂停接管直到离开
   if [ -n "$_active" ] && [ "$_active" = "$_fg" ]; then
     if [ -z "$_mapped" ] || [ "$_applied" != "$_mapped" ]; then
+      # 规则刚刚改过：这多半是并发轮询读到的中间态，交给下一轮重新判断，不写锁定
+      if app_rules_recent; then return 0; fi
       log "app: 前台 $_fg 的目标=${_mapped:-无} 已应用=$_applied，暂停自动接管直到离开"
       rm -f "$STATE_APP_ACTIVE" "$STATE_APP_RETURN"
       printf '%s' "$_fg" > "$STATE_APP_SKIP"
@@ -442,6 +465,7 @@ cmd_app() {
       if [ "$_sub" = "on" ]; then
         printf '%s' 1 > "$STATE_APP_AUTO"
         rm -f "$STATE_APP_SKIP"
+        app_rules_touch
         say "应用独立模式管理: 已开启（守护进程 4 秒内评估当前前台应用）"
       else
         printf '%s' 0 > "$STATE_APP_AUTO"
@@ -493,6 +517,8 @@ cmd_app() {
         say "已恢复接管线程: $_pkg"
       fi
       rm -f "$STATE_APP_SKIP"
+      app_rules_touch
+      type ext_on_app_change_all >/dev/null 2>&1 && ext_on_app_change_all nothread "$_pkg" "$(app_lookup "$_pkg")"
       if app_auto_effective && [ "$(foreground_pkg)" = "$_pkg" ]; then
         app_poll
         say "当前前台正是该应用，已立即评估应用模式"
@@ -509,6 +535,7 @@ cmd_app() {
       say "已保存规则: $_pkg → $_mode"
       if app_auto_effective; then
         rm -f "$STATE_APP_SKIP"
+        app_rules_touch
         if [ "$(foreground_pkg)" = "$_pkg" ]; then
           app_poll
           say "当前前台正是该应用，已立即评估应用模式"
@@ -528,6 +555,7 @@ cmd_app() {
         say "已删除规则: $_pkg"
       fi
       rm -f "$STATE_APP_SKIP"
+      app_rules_touch
       if [ "$(read_val "$STATE_APP_ACTIVE")" = "$_pkg" ]; then
         _released=$(app_release_active)
         [ -n "$_released" ] && say "已恢复到进入应用前的模式: $_released"
@@ -536,6 +564,7 @@ cmd_app() {
     clear)
       ensure_dirs || return 1
       rm -f "$APP_RULES_FILE"
+      app_rules_touch
       _released=$(app_release_active)
       app_fill_defaults
       if [ -s "$STATE_APP_INSTALLED" ]; then

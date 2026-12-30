@@ -30,12 +30,16 @@ export MOCK_LOG="$TMP/mock-calls.log"
 export PATH="$TMP/bin:$PATH"
 export THREAD_TEST_SAMPLE="none=0,0"   # 采样测试钩子：默认零占用、不 sleep；需要时用 THREAD_TEST_SAMPLE="tid=raw,wake" 指定
 
-# 备用 profile 目录：分别测试固定规则模式（THREAD_MODE=rules）与纯自动（不读取规则文件）
-mkdir -p "$TMP/profiles-rules" "$TMP/profiles-norules"
-cp "$ROOT/profiles/"* "$TMP/profiles-rules/"
-cp "$ROOT/profiles/"* "$TMP/profiles-norules/"
-sed -i 's/^THREAD_MODE=.*/THREAD_MODE="rules"/' "$TMP/profiles-rules/gaming.conf"
-sed -i 's/^THREAD_RULES_FILE=.*/THREAD_RULES_FILE="none"/' "$TMP/profiles-norules/gaming.conf"
+# v2.0 扩展目录：线程 / 内存为独立扩展，测试时从仓库 ext/ 复制到临时扩展目录
+export SCHED_EXT_DIR="$TMP/fnn-ext"
+mkdir -p "$SCHED_EXT_DIR"
+cp -a "$ROOT/ext/." "$SCHED_EXT_DIR/"
+# 备用线程扩展目录：分别测试固定规则模式（THREAD_MODE=rules）与纯自动（不读取规则文件）
+mkdir -p "$TMP/ext-rules" "$TMP/ext-norules"
+cp -a "$ROOT/ext/." "$TMP/ext-rules/"
+cp -a "$ROOT/ext/." "$TMP/ext-norules/"
+sed -i 's/^THREAD_MODE=.*/THREAD_MODE="rules"/' "$TMP/ext-rules/thread/profiles/gaming.conf"
+sed -i 's/^THREAD_RULES_FILE=.*/THREAD_RULES_FILE="none"/' "$TMP/ext-norules/thread/profiles/gaming.conf"
 
 # ---------------- 断言 ----------------
 check_eq() { # 描述 期望 实际
@@ -74,7 +78,7 @@ run() {
 }
 run_alt() { # 备用 profile 目录 命令...
   _ap=$1; shift
-  OUT=$(SCHED_PROFILE_DIR="$_ap" sh "$SCHED" "$@" 2>&1)
+  OUT=$(SCHED_EXT_DIR="$_ap" sh "$SCHED" "$@" 2>&1)
   LAST_RC=$?
 }
 
@@ -343,8 +347,8 @@ teardown_auto_proc() {
 
 # ================= 用例 =================
 # 测试默认打开内置线程调度（出厂默认是关；13e 单独验证默认关与开关行为）
-mkdir -p "$SCHED_HOME/state"
-printf '1' > "$SCHED_HOME/state/thread_engine"
+mkdir -p "$SCHED_HOME/state/ext/thread"
+printf '1' > "$SCHED_HOME/state/ext/thread/thread_engine"
 
 # ---- 1. normal ----
 run mode normal
@@ -384,7 +388,7 @@ check_eq "gpu pick up 305MHz→305000000" 305000000 "$(gpu_pick "$_gl" 305000000
 
 # ---- 1c. cpuset CPU 表达式解析 ----
 cpuset_pick() { # 表达式
-  SCHED_HOME="$TMP/cpuset-pick-home" sh -c '. "$1/lib/common.sh" 2>/dev/null; . "$1/lib/cpu.sh"; . "$1/lib/cpuset.sh"; cpuset_clusters; cpuset_resolve "$2"' _ "$ROOT" "$1"
+  SCHED_HOME="$TMP/cpuset-pick-home" sh -c '. "$1/lib/common.sh" 2>/dev/null; . "$1/lib/cpu.sh"; . "$1/ext/thread/lib/cpuset.sh"; cpuset_clusters; cpuset_resolve "$2"' _ "$ROOT" "$1"
 }
 check_eq "cpuset 解析 big→6-7" "6-7" "$(cpuset_pick big)"
 check_eq "cpuset 解析 little→0-5" "0-5" "$(cpuset_pick little)"
@@ -457,7 +461,7 @@ check_eq "gaming cpuset background=4-5（2 小核）" "4-5" "$(cat "$SCHED_DEV_R
 check_eq "gaming cpuset system-background=4-5" "4-5" "$(cat "$SCHED_DEV_ROOT/cpuset/system-background/cpus")"
 check_eq "gaming cpuset restricted=4-5" "4-5" "$(cat "$SCHED_DEV_ROOT/cpuset/restricted/cpus")"
 check_eq "gaming cpuset 根节点不动(0-7)" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/cpus")"
-check_eq "gaming cpuset 基线已保存" "1" "$([ -s "$SCHED_HOME/state/cpuset_baseline" ] && echo 1 || echo 0)"
+check_eq "gaming cpuset 基线已保存" "1" "$([ -s "$SCHED_HOME/state/ext/thread/cpuset_baseline" ] && echo 1 || echo 0)"
 check_contains "gaming 摘要含线程亲和性" "线程亲和性: top-app=0-7" "$OUT"
 check_contains "gaming 摘要含 foreground=0-3" "foreground=0-3" "$OUT"
 check_contains "gaming 摘要含线程调度" "线程调度: 已启用（自动选核 / 4 条固定规则 · 前台 未识别，当前绑定 0 个线程）" "$OUT"
@@ -471,11 +475,11 @@ check_eq "线程规则: UnityGfxDeviceW→大核6(40)" "40" "$(cat "$MOCK_STATE/
 check_eq "线程规则: Worker Thread→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4244")"
 check_eq "线程规则: Thread-122→小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4245")"
 check_eq "线程规则: binder→全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/4247")"
-check_contains "线程规则: 状态记录 UnityMain" "4242|80|UnityMain" "$(cat "$SCHED_HOME/state/thread_applied")"
-check_contains "线程规则: 状态记录 UnityGfxDeviceW" "4243|40|UnityGfxDeviceW" "$(cat "$SCHED_HOME/state/thread_applied")"
-check_contains "线程规则: 状态记录 Worker Thread" "4244|3f|Worker Thread" "$(cat "$SCHED_HOME/state/thread_applied")"
-check_contains "线程规则: 状态记录 binder" "4247|ff|binder:4242_1" "$(cat "$SCHED_HOME/state/thread_applied")"
-check_eq "线程规则: 状态文件 5 行" 5 "$(wc -l < "$SCHED_HOME/state/thread_applied" | tr -d ' ')"
+check_contains "线程规则: 状态记录 UnityMain" "4242|80|UnityMain" "$(cat "$SCHED_HOME/state/ext/thread/thread_applied")"
+check_contains "线程规则: 状态记录 UnityGfxDeviceW" "4243|40|UnityGfxDeviceW" "$(cat "$SCHED_HOME/state/ext/thread/thread_applied")"
+check_contains "线程规则: 状态记录 Worker Thread" "4244|3f|Worker Thread" "$(cat "$SCHED_HOME/state/ext/thread/thread_applied")"
+check_contains "线程规则: 状态记录 binder" "4247|ff|binder:4242_1" "$(cat "$SCHED_HOME/state/ext/thread/thread_applied")"
+check_eq "线程规则: 状态文件 5 行" 5 "$(wc -l < "$SCHED_HOME/state/ext/thread/thread_applied" | tr -d ' ')"
 check_contains "线程规则: 摘要显示已绑定 5 个" "线程调度: 已启用（自动选核 / 4 条固定规则 · 前台 com.tencent.tmgp.cod，当前绑定 5 个线程）" "$OUT"
 run thread
 check_eq "thread 命令退出码" 0 "$LAST_RC"
@@ -497,7 +501,7 @@ check_contains "json 线程规则计数2" '"rules":4,"apps":["com.tencent.tmgp.c
 check_contains "json 线程规则激活时 cpuset top-app=0-7" '"cpuset":{"top-app":"0-7"' "$OUT"
 
 # 用户覆盖：conf/threads.conf 优先，线程名支持通配符
-cat > "$SCHED_HOME/conf/threads.conf" <<'EOF'
+cat > "$SCHED_HOME/conf/ext/thread/threads.conf" <<'EOF'
 com.tencent.tmgp.cod{Unity*}=big
 com.tencent.tmgp.cod=little
 EOF
@@ -508,10 +512,10 @@ check_eq "线程规则覆盖: 通配符 UnityGfxDeviceW→c0" "c0" "$(cat "$MOCK
 check_eq "线程规则覆盖: 其它线程→3f" "3f" "$(cat "$MOCK_STATE/affinity/4244")"
 check_eq "线程规则覆盖: binder 落默认规则 3f" "3f" "$(cat "$MOCK_STATE/affinity/4247")"
 run thread
-check_contains "线程规则覆盖: 使用 conf/threads.conf" "规则文件: $SCHED_HOME/conf/threads.conf" "$OUT"
+check_contains "线程规则覆盖: 使用 conf/threads.conf" "规则文件: $SCHED_HOME/conf/ext/thread/threads.conf" "$OUT"
 check_contains "线程规则覆盖: 规则 2 条" "规则 (2):" "$OUT"
 check_contains "线程规则覆盖: 显示通配符规则" "com.tencent.tmgp.cod{Unity*} = big (mask c0)" "$OUT"
-rm -f "$SCHED_HOME/conf/threads.conf"
+rm -f "$SCHED_HOME/conf/ext/thread/threads.conf"
 
 run mode normal
 check_not_contains "离开 gaming: 摘要不再出现线程调度" "线程调度:" "$OUT"
@@ -519,8 +523,8 @@ check_eq "离开 gaming: UnityMain 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/
 check_eq "离开 gaming: UnityGfxDeviceW 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4243")"
 check_eq "离开 gaming: Worker Thread 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4244")"
 check_eq "离开 gaming: binder 恢复 ff" "ff" "$(cat "$MOCK_STATE/affinity/4247")"
-check_eq "离开 gaming: 清理 thread_applied" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
-check_eq "离开 gaming: 清理 thread_active" 0 "$([ -f "$SCHED_HOME/state/thread_active" ] && echo 1 || echo 0)"
+check_eq "离开 gaming: 清理 thread_applied" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_applied" ] && echo 1 || echo 0)"
+check_eq "离开 gaming: 清理 thread_active" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo 1 || echo 0)"
 teardown_game_proc
 
 # 运行时发现新线程（守护进程轮询路径见第 11 节）；这里验证无游戏进程时不报错
@@ -532,7 +536,7 @@ run mode normal
 # ---- 2c. 自动选核（v1.2.2 两级分级：小核簇 vs 共享大核池，无中核）----
 tn() { THREAD_NOW=$((THREAD_NOW + ${1:-1})); export THREAD_NOW; }
 run_fake() { _fs=$1; shift; OUT=$(THREAD_TEST_SAMPLE="$_fs" sh "$SCHED" "$@" 2>&1); LAST_RC=$?; }
-run_alt_fake() { _ap=$1; _fs=$2; shift 2; OUT=$(THREAD_TEST_SAMPLE="$_fs" SCHED_PROFILE_DIR="$_ap" sh "$SCHED" "$@" 2>&1); LAST_RC=$?; }
+run_alt_fake() { _ap=$1; _fs=$2; shift 2; OUT=$(THREAD_TEST_SAMPLE="$_fs" SCHED_EXT_DIR="$_ap" sh "$SCHED" "$@" 2>&1); LAST_RC=$?; }
 
 setup_auto_proc
 mock_total 200000
@@ -546,7 +550,7 @@ check_eq "auto 关键: RenderThread(RENDER) 即时共享大核 c0" "c0" "$(cat "
 # 小核分两组：前台 WORK → 小核前 4 核 [0-3]=0f；未知观察 low → 也落前台小核 [0-3]
 check_eq "auto 小核: Worker(WORK) 前台小核[0-3](f)" "f" "$(cat "$MOCK_STATE/affinity/5001")"
 check_eq "auto 未知: Mystery 观察 small → 前台小核[0-3](f)" "f" "$(cat "$MOCK_STATE/affinity/5003")"
-check_eq "auto 观察记录: 5003 small" "5003|Mystery|small" "$(grep '^5003|' "$SCHED_HOME/state/thread_obs" 2>/dev/null)"
+check_eq "auto 观察记录: 5003 small" "5003|Mystery|small" "$(grep '^5003|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null)"
 run thread
 check_eq "auto thread 退出码" 0 "$LAST_RC"
 check_contains "auto thread 模式行" "模式: 自动选核" "$OUT"
@@ -576,19 +580,19 @@ set_auto_thread 5004 "LateThread" 0 0
 run_fake "5004=0,0" thread apply
 check_eq "auto 新线程: 观察 low → 立即落前台小核(f)" "f" "$(cat "$MOCK_STATE/affinity/5004" 2>/dev/null)"
 check_eq "auto 新线程: UnityMain 不变(c0)" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
-check_eq "auto 新线程: 观察记录 5004 small" "5004|LateThread|small" "$(grep '^5004|' "$SCHED_HOME/state/thread_obs" 2>/dev/null)"
+check_eq "auto 新线程: 观察记录 5004 small" "5004|LateThread|small" "$(grep '^5004|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null)"
 
 # 未知线程观察：峰值≥60% → 共享大核（不再依赖均值 35% 门槛）
 mock_total 203200
 set_auto_thread 5005 "Heavy" 0 0
 run_fake "5005=80,3" thread apply
 check_eq "观察: 峰值≥60% → 共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5005")"
-check_eq "观察记录: 5005 big" "5005|Heavy|big" "$(grep '^5005|' "$SCHED_HOME/state/thread_obs" 2>/dev/null)"
+check_eq "观察记录: 5005 big" "5005|Heavy|big" "$(grep '^5005|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null)"
 mock_total 204800
 set_auto_thread 5006 "MidThread" 0 0
 run_fake "5006=35,2" thread apply
 check_eq "观察: 均值≥30% → 共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5006")"
-check_eq "观察记录: 5006 big" "5006|MidThread|big" "$(grep '^5006|' "$SCHED_HOME/state/thread_obs" 2>/dev/null)"
+check_eq "观察记录: 5006 big" "5006|MidThread|big" "$(grep '^5006|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null)"
 # 已分类线程不重审：之后低载也保持观察分类结果
 mock_total 206400; run_fake "5005=0,0;5006=0,0" thread apply
 check_eq "已分类 big 不重审: 5005 仍 c0" "c0" "$(cat "$MOCK_STATE/affinity/5005")"
@@ -599,7 +603,7 @@ mock_total 208000; run_fake "5003=50,5" thread apply
 mock_total 209600; run_fake "5003=50,5" thread apply
 mock_total 211200; run_fake "5003=50,5" thread apply
 check_eq "已分类 small 不重审: 均值50%仍前台小核(f)" "f" "$(cat "$MOCK_STATE/affinity/5003")"
-check_eq "已分类 small 记录保持" "5003|Mystery|small" "$(grep '^5003|' "$SCHED_HOME/state/thread_obs" 2>/dev/null)"
+check_eq "已分类 small 记录保持" "5003|Mystery|small" "$(grep '^5003|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null)"
 
 # 短时尖峰补漏：UNKNOWN-small 单窗峰值≥60% → 临时共享大核 c0（单窗即生效）
 mock_total 212800; run_fake "5003=70,2" thread apply
@@ -620,7 +624,7 @@ set_auto_thread 5011 "AudioTrack" 0 0
 run_fake "5011=95,100" thread apply
 mock_total 220800; run_fake "5011=95,100" thread apply
 check_eq "LOW: AudioTrack 高尖峰也不升大核(30)" "30" "$(cat "$MOCK_STATE/affinity/5011")"
-check_eq "LOW: 不生成观察记录" 0 "$(grep -c '^5011|' "$SCHED_HOME/state/thread_obs" 2>/dev/null || true)"
+check_eq "LOW: 不生成观察记录" 0 "$(grep -c '^5011|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null || true)"
 
 # 尖峰名额上限：Unity 游戏放宽到 2 个；3 个 WORK 同时尖峰只升分数最高的 2 个
 setup_auto_proc
@@ -638,7 +642,7 @@ check_eq "尖峰名额: WorkerAlpha(70%) 落选保持 f" "f" "$(cat "$MOCK_STATE
 check_eq "尖峰名额: Worker(80%) 入选 c0" "c0" "$(cat "$MOCK_STATE/affinity/5001")"
 
 # 短命未分类线程：stat 不存在 → gone，不写分类
-_short_out=$(SCHED_ROOT="$ROOT" sh -c '. "$SCHED_ROOT/lib/common.sh" 2>/dev/null; . "$SCHED_ROOT/lib/cpu.sh"; . "$SCHED_ROOT/lib/cpuset.sh"; . "$SCHED_ROOT/lib/threads.sh"; thread_auto_prepare_masks; TH_CUR_PID_5999=5000; TH_ACTIVE_OBS_MS=2000; TH_ACTIVE_OBS_SAMPLE_MS=250; thread_observe_unknown 5999; printf "%s" "$TH_OBS_RESULT_5999"' 2>/dev/null)
+_short_out=$(SCHED_ROOT="$ROOT" sh -c '. "$SCHED_ROOT/lib/common.sh" 2>/dev/null; . "$SCHED_ROOT/lib/cpu.sh"; . "$SCHED_ROOT/ext/thread/lib/cpuset.sh"; . "$SCHED_ROOT/ext/thread/lib/threads.sh"; thread_auto_prepare_masks; TH_CUR_PID_5999=5000; TH_ACTIVE_OBS_MS=2000; TH_ACTIVE_OBS_SAMPLE_MS=250; thread_observe_unknown 5999; printf "%s" "$TH_OBS_RESULT_5999"' 2>/dev/null)
 check_eq "短命线程观察: stat 不存在 → gone 不分类" "gone" "$_short_out"
 
 # 切到桌面：全部恢复全核并清理采样/绑定/待确认/观察记录
@@ -649,17 +653,17 @@ check_eq "auto 离桌: UnityMain 恢复全核(ff)" "ff" "$(cat "$MOCK_STATE/affi
 check_eq "auto 离桌: RenderThread 恢复全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/5002")"
 check_eq "auto 离桌: Worker 恢复全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/5001")"
 check_eq "auto 离桌: Mystery 恢复全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/5003")"
-check_eq "auto 离桌: 清理 applied" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
-check_eq "auto 离桌: 清理 sample" 0 "$([ -f "$SCHED_HOME/state/thread_sample" ] && echo 1 || echo 0)"
-check_eq "auto 离桌: 清理 pending" 0 "$([ -f "$SCHED_HOME/state/thread_pending" ] && echo 1 || echo 0)"
-check_eq "auto 离桌: 清理 thread_obs" 0 "$([ -f "$SCHED_HOME/state/thread_obs" ] && echo 1 || echo 0)"
+check_eq "auto 离桌: 清理 applied" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_applied" ] && echo 1 || echo 0)"
+check_eq "auto 离桌: 清理 sample" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_sample" ] && echo 1 || echo 0)"
+check_eq "auto 离桌: 清理 pending" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_pending" ] && echo 1 || echo 0)"
+check_eq "auto 离桌: 清理 thread_obs" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_obs" ] && echo 1 || echo 0)"
 run thread
 check_contains "auto 离桌: thread 目标未检测到" "目标进程: 未检测到" "$OUT"
 run json
 check_contains "auto 离桌: json 已绑定 0" '"applied":0,"target":""' "$OUT"
 run mode normal
 teardown_auto_proc
-check_eq "auto 离桌: normal 后无残留线程状态" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+check_eq "auto 离桌: normal 后无残留线程状态" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_applied" ] && echo 1 || echo 0)"
 
 # ---- 2c-9. 手动编译窗口（默认关；sched compile on [秒] / off / status）----
 setup_auto_proc
@@ -667,7 +671,7 @@ set_auto_thread 5011 "AudioTrack" 0 0
 mock_total 600000
 export THREAD_NOW=1700005000
 run_fake "none=0,0" mode gaming
-check_eq "compile: 初始无状态文件" 0 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile: 初始无状态文件" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
 check_eq "compile: 默认 WORK 前台小核 f" "f" "$(cat "$MOCK_STATE/affinity/5001")"
 check_eq "compile: 默认 LOW 后台小核 30" "30" "$(cat "$MOCK_STATE/affinity/5011")"
 run compile status
@@ -679,18 +683,18 @@ run compile on 3
 check_eq "compile on 3s 拒绝" 2 "$LAST_RC"
 run compile on abc
 check_eq "compile on 非数字拒绝" 2 "$LAST_RC"
-printf '0' > "$SCHED_HOME/state/thread_engine"
+printf '0' > "$SCHED_HOME/state/ext/thread/thread_engine"
 run compile on
 check_eq "compile on 未开线程调度拒绝" 1 "$LAST_RC"
-check_contains "compile on 未开线程调度提示" "内置线程调度已关闭" "$OUT"
-printf '1' > "$SCHED_HOME/state/thread_engine"
+check_contains "compile on 未开线程调度提示" "线程调度扩展已关闭" "$OUT"
+printf '1' > "$SCHED_HOME/state/ext/thread/thread_engine"
 
 # 开启窗口：WORK/未知 → 全核 ff，关键 MAIN/RENDER 仍共享大核 c0，LOW 仍 30
 mock_total 601600
 run_fake "none=0,0" compile on 120
 check_eq "compile on 退出码" 0 "$LAST_RC"
 check_contains "compile on 输出" "编译窗口: 已开启（目标 com.example.game，120s 后到期" "$OUT"
-check_eq "compile on 状态文件" "com.example.game|1700005000|1700005120|0" "$(cat "$SCHED_HOME/state/thread_compile" 2>/dev/null)"
+check_eq "compile on 状态文件" "com.example.game|1700005000|1700005120|0|manual" "$(cat "$SCHED_HOME/state/ext/thread/thread_compile" 2>/dev/null)"
 check_eq "compile 窗口内 WORK → 全核 ff" "ff" "$(cat "$MOCK_STATE/affinity/5001")"
 check_eq "compile 窗口内 UNKNOWN → 全核 ff" "ff" "$(cat "$MOCK_STATE/affinity/5003")"
 check_eq "compile 窗口内 MAIN 仍共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
@@ -701,14 +705,14 @@ set_auto_thread 5012 "NewMystery" 0 0
 mock_total 603200
 run_fake "none=0,0" thread apply
 check_eq "compile 窗口内新未知线程直接全核 ff" "ff" "$(cat "$MOCK_STATE/affinity/5012")"
-check_eq "compile 窗口内新未知线程不写观察记录" 0 "$(grep -c '^5012|' "$SCHED_HOME/state/thread_obs" 2>/dev/null || true)"
-check_eq "compile 高载前状态文件仍在" 1 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile 窗口内新未知线程不写观察记录" 0 "$(grep -c '^5012|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null || true)"
+check_eq "compile 高载前状态文件仍在" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
 run compile status
 check_contains "compile status 开启中" "编译窗口: 开（目标 com.example.game，剩余 120s，低载 0/5）" "$OUT"
 run json
-check_contains "compile json 字段" '"compile":{"pkg":"com.example.game","until":1700005120,"low":0}' "$OUT"
+check_contains "compile json 字段" '"compile":{"pkg":"com.example.game","until":1700005120,"low":0,"src":"manual"}' "$OUT"
 if command -v python3 >/dev/null 2>&1; then
-  _cp_json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["thread"]["compile"]; assert c["pkg"]=="com.example.game" and c["until"]==1700005120 and c["low"]==0; print("ok")' 2>/dev/null)
+  _cp_json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["thread"]["compile"]; assert c["pkg"]=="com.example.game" and c["until"]==1700005120 and c["low"]==0 and c["src"]=="manual"; print("ok")' 2>/dev/null)
   check_eq "compile json 可解析" ok "$_cp_json_ok"
 fi
 
@@ -717,8 +721,8 @@ tn 5
 mock_total 604800
 set_auto_thread 5001 "Worker Thread" 0 200
 run_fake "none=0,0" thread apply
-check_eq "compile 高载保持窗口" 1 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
-check_eq "compile 高载重置低载计数" "com.example.game|1700005000|1700005120|0" "$(cat "$SCHED_HOME/state/thread_compile" 2>/dev/null)"
+check_eq "compile 高载保持窗口" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile 高载重置低载计数" "com.example.game|1700005000|1700005120|0|manual" "$(cat "$SCHED_HOME/state/ext/thread/thread_compile" 2>/dev/null)"
 
 # 连续低载 5 轮自动退出，恢复两级分级
 _mt=604800; _li=0
@@ -726,11 +730,11 @@ while [ "$_li" -lt 4 ]; do
   _li=$((_li + 1)); _mt=$((_mt + 1600)); mock_total "$_mt"; tn 1
   run_fake "none=0,0" thread apply
 done
-check_eq "compile 低载 4 轮仍开" 1 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
-check_eq "compile 低载计数=4" "com.example.game|1700005000|1700005120|4" "$(cat "$SCHED_HOME/state/thread_compile" 2>/dev/null)"
+check_eq "compile 低载 4 轮仍开" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile 低载计数=4" "com.example.game|1700005000|1700005120|4|manual" "$(cat "$SCHED_HOME/state/ext/thread/thread_compile" 2>/dev/null)"
 _mt=$((_mt + 1600)); mock_total "$_mt"; tn 1
 run_fake "none=0,0" thread apply
-check_eq "compile 连续低载 5 轮自动退出" 0 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile 连续低载 5 轮自动退出" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
 check_eq "compile 低载退出后 WORK 恢复 f" "f" "$(cat "$MOCK_STATE/affinity/5001")"
 check_eq "compile 低载退出后 UNKNOWN 恢复 f" "f" "$(cat "$MOCK_STATE/affinity/5003")"
 check_eq "compile 低载退出后 MAIN 仍 c0" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
@@ -743,7 +747,7 @@ check_eq "compile 再开 30s 退出码" 0 "$LAST_RC"
 check_eq "compile 再开 WORK ff" "ff" "$(cat "$MOCK_STATE/affinity/5001")"
 tn 31
 run_fake "none=0,0" thread apply
-check_eq "compile 到点自动退出" 0 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile 到点自动退出" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
 check_eq "compile 到点后 WORK 恢复 f" "f" "$(cat "$MOCK_STATE/affinity/5001")"
 run compile status
 check_contains "compile 超时后 status 关" "编译窗口: 关" "$OUT"
@@ -756,42 +760,221 @@ check_eq "compile 手动 off 前 WORK ff" "ff" "$(cat "$MOCK_STATE/affinity/5001
 run_fake "none=0,0" compile off
 check_eq "compile off 退出码" 0 "$LAST_RC"
 check_contains "compile off 输出" "编译窗口: 已关闭" "$OUT"
-check_eq "compile off 清理状态文件" 0 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile off 清理状态文件" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
 check_eq "compile off 后 WORK 恢复 f" "f" "$(cat "$MOCK_STATE/affinity/5001")"
 
 # 目标切换/离开游戏：清理编译窗口
 run_fake "none=0,0" compile on 60
 printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
 run_fake "none=0,0" thread apply
-check_eq "compile 离桌清理状态文件" 0 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile 离桌清理状态文件" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
 check_eq "compile 离桌恢复全核" "ff" "$(cat "$MOCK_STATE/affinity/5001")"
 printf 'com.example.game' > "$MOCK_STATE/foreground"
 run_fake "none=0,0" thread apply
 run mode normal
 teardown_auto_proc
-check_eq "compile: normal 后无残留编译窗口" 0 "$([ -f "$SCHED_HOME/state/thread_compile" ] && echo 1 || echo 0)"
+check_eq "compile: normal 后无残留编译窗口" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+
+# ---- 2c-10. 自动识别着色器编译（自动开启编译窗口）----
+# 主采样 raw 由 ticks 驱动：mock_total 每轮 +1600，线程 ticks 增量 60 → raw 30%，140 → raw 70%
+setup_auto_proc
+set_auto_thread 5011 "AudioTrack" 0 0
+set_auto_thread 5020 "ShaderCompiler" 0 0
+mock_total 650000
+export THREAD_NOW=1700006000
+run_fake "none=0,0" mode gaming
+check_eq "auto-compile: 初始无窗口" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile: 初始 WORK f" "f" "$(cat "$MOCK_STATE/affinity/5001")"
+
+# 特征线程名：低载不触发；达到阈值（25%）触发（src=auto）
+tn 1; mock_total 651600
+set_auto_thread 5020 "ShaderCompiler" 20 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile: 特征线程低载(10%)不触发" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+tn 1; mock_total 653200
+set_auto_thread 5020 "ShaderCompiler" 80 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile: 特征线程≥25% 自动开启" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile: 状态文件目标+src=auto" "com.example.game|auto" "$(awk -F'|' 'NF==5{print $1"|"$5}' "$SCHED_HOME/state/ext/thread/thread_compile" 2>/dev/null)"
+check_eq "auto-compile: 窗口内 WORK 全核 ff" "ff" "$(cat "$MOCK_STATE/affinity/5001")"
+check_eq "auto-compile: 窗口内 UNKNOWN 全核 ff" "ff" "$(cat "$MOCK_STATE/affinity/5003")"
+check_eq "auto-compile: MAIN 仍共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
+check_eq "auto-compile: LOW 仍小核 30" "30" "$(cat "$MOCK_STATE/affinity/5011")"
+check_eq "auto-compile: armed=0 防重复" "com.example.game|0|0" "$(cat "$SCHED_HOME/state/ext/thread/thread_compile_auto" 2>/dev/null)"
+run compile status
+check_contains "auto-compile: status 标自动识别" "编译窗口: 开（自动识别，目标 com.example.game，剩余 300s，低载 0/5）" "$OUT"
+check_contains "auto-compile: status 自动识别开" "自动识别: 开" "$OUT"
+run json
+check_contains "auto-compile: json src=auto" '"src":"auto"' "$OUT"
+if command -v python3 >/dev/null 2>&1; then
+  _ac_json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["thread"]["compile"]; assert c["src"]=="auto" and c["pkg"]=="com.example.game" and c["until"]-1700006002==300; print("ok")' 2>/dev/null)
+  check_eq "auto-compile: json 可解析且 src=auto" ok "$_ac_json_ok"
+fi
+
+# 特征线程仍活跃时不算低载：过了 5s 宽限也不退出
+tn 6; mock_total 654800
+set_auto_thread 5020 "ShaderCompiler" 140 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile: 特征线程活跃不计低载仍开" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile: 低载计数保持 0" "0" "$(awk -F'|' '{print $4}' "$SCHED_HOME/state/ext/thread/thread_compile" 2>/dev/null)"
+
+# 特征线程空闲后连续 5 轮低载退出
+_mt=656400; _li=0
+while [ "$_li" -lt 5 ]; do
+  _li=$((_li + 1)); tn 1; _mt=$((_mt + 1600)); mock_total "$_mt"
+  run_fake "none=0,0" thread apply
+done
+check_eq "auto-compile: 5 轮低载自动退出" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile: 退出后 WORK 恢复 f" "f" "$(cat "$MOCK_STATE/affinity/5001")"
+check_eq "auto-compile: 退出后 UNKNOWN 恢复 f" "f" "$(cat "$MOCK_STATE/affinity/5003")"
+check_contains "auto-compile: 低载退出日志" "编译窗口结束：连续 5 轮低载" "$(cat "$SCHED_HOME/log/sched.log" 2>/dev/null)"
+
+# 冷却：刚结束 10s 内特征线程再活跃也不立即重开
+tn 1; mock_total 666000
+set_auto_thread 5020 "ShaderCompiler" 200 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile: 冷却期内不重开" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+tn 10; mock_total 667600
+set_auto_thread 5020 "ShaderCompiler" 260 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile: 冷却到期后重开" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+
+# compile off：关闭窗口并停用当前应用的自动识别
+run_fake "none=0,0" compile off
+check_eq "auto-compile: compile off 关闭窗口" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile: 写入当前应用停用标记" "com.example.game" "$(cat "$SCHED_HOME/state/ext/thread/thread_compile_suppress" 2>/dev/null)"
+check_eq "auto-compile: off 后 WORK 恢复 f" "f" "$(cat "$MOCK_STATE/affinity/5001")"
+tn 12; mock_total 669200
+set_auto_thread 5020 "ShaderCompiler" 380 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile: 停用后同应用不再自动开启" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+
+# 切走再回来 → 停用标记失效，可再次自动开启（切目标首轮只建立基线，下一轮判定）
+printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
+tn 1; mock_total 670800; run_fake "none=0,0" thread apply
+check_eq "auto-compile: 切走后清理停用标记" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile_suppress" ] && echo 1 || echo 0)"
+printf 'com.example.game' > "$MOCK_STATE/foreground"
+tn 1; mock_total 672400; run_fake "none=0,0" thread apply
+tn 1; mock_total 674000; set_auto_thread 5020 "ShaderCompiler" 440 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile: 切回后重新自动开启" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+run mode normal
+teardown_auto_proc
+
+# 并行高载突发：≥3 个 WORK/未知线程 ≥60% 连续 2 轮；armed 防止结束后立刻重触发
+setup_auto_proc
+set_auto_thread 5011 "AudioTrack" 0 0
+set_auto_thread 5030 "GameWorkerA" 0 0
+set_auto_thread 5031 "GameWorkerB" 0 0
+set_auto_thread 5032 "GameWorkerC" 0 0
+mock_total 700000
+export THREAD_NOW=1700007000
+run_fake "none=0,0" mode gaming
+check_eq "auto-compile burst: 初始无窗口" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+tn 1; mock_total 701600
+set_auto_thread 5030 "GameWorkerA" 140 0
+set_auto_thread 5031 "GameWorkerB" 140 0
+set_auto_thread 5032 "GameWorkerC" 140 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile burst: 第 1 轮未开" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile burst: 记录连续 1 轮" "com.example.game|1|1" "$(cat "$SCHED_HOME/state/ext/thread/thread_compile_auto" 2>/dev/null)"
+tn 1; mock_total 703200
+set_auto_thread 5030 "GameWorkerA" 280 0
+set_auto_thread 5031 "GameWorkerB" 280 0
+set_auto_thread 5032 "GameWorkerC" 280 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile burst: 连续 2 轮自动开启" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile burst: 来源 auto" "auto" "$(awk -F'|' 'NF==5{print $5}' "$SCHED_HOME/state/ext/thread/thread_compile" 2>/dev/null)"
+check_eq "auto-compile burst: WORK 线程全核 ff" "ff" "$(cat "$MOCK_STATE/affinity/5030")"
+check_eq "auto-compile burst: WORK 线程2全核 ff" "ff" "$(cat "$MOCK_STATE/affinity/5031")"
+check_eq "auto-compile burst: LOW 仍小核 30" "30" "$(cat "$MOCK_STATE/affinity/5011")"
+check_contains "auto-compile burst: 开启日志" "自动编译窗口开启" "$(cat "$SCHED_HOME/log/sched.log" 2>/dev/null)"
+
+# 并行高载回落：5 轮低载退出
+tn 5
+_mt=704800; _li=0
+while [ "$_li" -lt 5 ]; do
+  _li=$((_li + 1)); tn 1; _mt=$((_mt + 1600)); mock_total "$_mt"
+  run_fake "none=0,0" thread apply
+done
+check_eq "auto-compile burst: 5 轮低载退出" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+
+# 高载持续期间（armed=0）不重开，即使冷却已过、连续 3 轮高载也不开
+tn 11
+_li=0
+while [ "$_li" -lt 3 ]; do
+  _li=$((_li + 1)); tn 1; _mt=$((_mt + 1600)); mock_total "$_mt"
+  _tk=$((280 + _li * 140))
+  set_auto_thread 5030 "GameWorkerA" "$_tk" 0
+  set_auto_thread 5031 "GameWorkerB" "$_tk" 0
+  set_auto_thread 5032 "GameWorkerC" "$_tk" 0
+  run_fake "none=0,0" thread apply
+done
+check_eq "auto-compile burst: 高载持续不重复开启" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile burst: armed 仍为 0" "com.example.game|0|0" "$(cat "$SCHED_HOME/state/ext/thread/thread_compile_auto" 2>/dev/null)"
+
+# 高载回落一轮重新武装，再来连续 2 轮高载才再次开启
+tn 1; _mt=$((_mt + 1600)); mock_total "$_mt"
+run_fake "none=0,0" thread apply
+check_eq "auto-compile burst: 低载一轮重新武装" "com.example.game|0|1" "$(cat "$SCHED_HOME/state/ext/thread/thread_compile_auto" 2>/dev/null)"
+_mt=$((_mt + 1600)); tn 1; mock_total "$_mt"
+_tk=$((280 + 4 * 140))
+set_auto_thread 5030 "GameWorkerA" "$_tk" 0
+set_auto_thread 5031 "GameWorkerB" "$_tk" 0
+set_auto_thread 5032 "GameWorkerC" "$_tk" 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile burst: 重新武装后第 1 轮未开" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+_mt=$((_mt + 1600)); tn 1; mock_total "$_mt"
+_tk=$((280 + 5 * 140))
+set_auto_thread 5030 "GameWorkerA" "$_tk" 0
+set_auto_thread 5031 "GameWorkerB" "$_tk" 0
+set_auto_thread 5032 "GameWorkerC" "$_tk" 0
+run_fake "none=0,0" thread apply
+check_eq "auto-compile burst: 重新武装后连续 2 轮再次开启" 1 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+run mode normal
+teardown_auto_proc
+
+# THREAD_COMPILE_AUTO=0 可关闭自动识别（手动仍可用）
+mkdir -p "$TMP/ext-noauto"
+cp -a "$ROOT/ext/." "$TMP/ext-noauto/"
+sed -i 's/^THREAD_COMPILE_AUTO=.*/THREAD_COMPILE_AUTO=0/' "$TMP/ext-noauto/thread/profiles/gaming.conf"
+setup_auto_proc
+set_auto_thread 5011 "AudioTrack" 0 0
+set_auto_thread 5020 "ShaderCompiler" 0 0
+mock_total 750000
+export THREAD_NOW=1700008000
+run_alt_fake "$TMP/ext-noauto" "none=0,0" mode gaming
+tn 1; mock_total 751600
+set_auto_thread 5020 "ShaderCompiler" 160 0
+run_alt_fake "$TMP/ext-noauto" "none=0,0" thread apply
+check_eq "auto-compile: 配置关闭时不自动开启" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_compile" ] && echo 1 || echo 0)"
+check_eq "auto-compile: 配置关闭时 WORK 保持 f" "f" "$(cat "$MOCK_STATE/affinity/5001")"
+run_alt "$TMP/ext-noauto" compile status
+check_contains "auto-compile: status 显示自动识别关" "自动识别: 关" "$OUT"
+run mode normal
+teardown_auto_proc
 
 # 桌面/系统界面不作为自动目标：即使 COD 进程在跑也不绑（固定规则模式才会全局绑定规则包）
 setup_game_proc
 printf 'com.android.launcher3' > "$MOCK_STATE/foreground"
 run mode gaming
-check_eq "auto 桌面排除: 不绑定规则包 COD" 0 "$([ -s "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+check_eq "auto 桌面排除: 不绑定规则包 COD" 0 "$([ -s "$SCHED_HOME/state/ext/thread/thread_applied" ] && echo 1 || echo 0)"
 check_contains "auto 桌面排除: 摘要前台未识别" "线程调度: 已启用（自动选核 / 4 条固定规则 · 前台 未识别，当前绑定 0 个线程）" "$OUT"
 run mode normal
 teardown_game_proc
 
 # ---- 2d. 回退兼容：THREAD_MODE=rules 固定规则模式（v1.0.x 行为） ----
 setup_game_proc
-run_alt "$TMP/profiles-rules" mode gaming
+run_alt "$TMP/ext-rules" mode gaming
 check_eq "rules 模式: 退出码" 0 "$LAST_RC"
 check_eq "rules 模式: UnityMain 大核7(80)" "80" "$(cat "$MOCK_STATE/affinity/4242")"
 check_eq "rules 模式: UnityGfxDeviceW 大核6(40)" "40" "$(cat "$MOCK_STATE/affinity/4243")"
 check_eq "rules 模式: Worker Thread 小核(3f)" "3f" "$(cat "$MOCK_STATE/affinity/4244")"
 check_eq "rules 模式: binder 全核(ff)" "ff" "$(cat "$MOCK_STATE/affinity/4247")"
 check_contains "rules 模式: 摘要旧格式" "线程调度: 已启用（4 条规则 / 1 个应用，当前绑定 5 个线程）" "$OUT"
-run_alt "$TMP/profiles-rules" thread
+run_alt "$TMP/ext-rules" thread
 check_contains "rules 模式: thread 显示固定规则" "模式: 固定规则（按线程名）" "$OUT"
-check_eq "rules 模式: 无采样文件" 0 "$([ -f "$SCHED_HOME/state/thread_sample" ] && echo 1 || echo 0)"
+check_eq "rules 模式: 无采样文件" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_sample" ] && echo 1 || echo 0)"
 run mode normal
 check_eq "rules 模式: 离开恢复 UnityMain=ff" "ff" "$(cat "$MOCK_STATE/affinity/4242")"
 teardown_game_proc
@@ -799,7 +982,7 @@ teardown_game_proc
 # ---- 2e. 纯自动选核：THREAD_RULES_FILE=none（不加载固定规则） ----
 setup_auto_proc
 mock_total 300000
-run_alt "$TMP/profiles-norules" mode gaming
+run_alt "$TMP/ext-norules" mode gaming
 check_eq "纯自动: 退出码" 0 "$LAST_RC"
 check_contains "纯自动: 摘要不含固定规则" "线程调度: 已启用（自动选核 · 前台 com.example.game，当前绑定 4 个线程）" "$OUT"
 run thread
@@ -819,97 +1002,97 @@ set_task_cg() { # tid cgroup内容（\n 可多行）
 # 2f-1 门控：进程级 background → MAIN/RENDER 不上大核（后台小核 30）；线程级多行 top-app 优先
 setup_auto_proc; mock_total 410000
 printf '4:cpuset:/background\n' > "$TMP/proc/5000/cgroup"
-run_alt_fake "$TMP/profiles-norules" "none=0,0" mode gaming
+run_alt_fake "$TMP/ext-norules" "none=0,0" mode gaming
 check_eq "门控: background 的 MAIN 落后台小核(30)" "30" "$(cat "$MOCK_STATE/affinity/5000")"
 check_eq "门控: background 的 RENDER 落后台小核(30)" "30" "$(cat "$MOCK_STATE/affinity/5002")"
 set_task_cg 5003 '0::/background\n4:cpuset:/top-app'
-mock_total 411600; run_alt_fake "$TMP/profiles-norules" "5003=70,0" thread apply
+mock_total 411600; run_alt_fake "$TMP/ext-norules" "5003=70,0" thread apply
 check_eq "门控: 多行 cgroup(cpuset 第二行) 仍识别 top-app 并观察升 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
-run_alt "$TMP/profiles-norules" mode normal
+run_alt "$TMP/ext-norules" mode normal
 
 # 2f-2 门控：/top-app2 不算 top-app → 后台小核 30
 setup_auto_proc; mock_total 420000
 printf '4:cpuset:/top-app\n' > "$TMP/proc/5000/cgroup"
 set_task_cg 5003 '4:cpuset:/top-app2'
-run_alt_fake "$TMP/profiles-norules" "none=0,0" mode gaming
-mock_total 421600; run_alt_fake "$TMP/profiles-norules" "5003=70,0" thread apply
+run_alt_fake "$TMP/ext-norules" "none=0,0" mode gaming
+mock_total 421600; run_alt_fake "$TMP/ext-norules" "5003=70,0" thread apply
 check_eq "门控: /top-app2 不算 top-app(30)" "30" "$(cat "$MOCK_STATE/affinity/5003")"
-run_alt "$TMP/profiles-norules" mode normal
+run_alt "$TMP/ext-norules" mode normal
 
 # 2f-3 门控降级：cgroup 不可读 → oom_score_adj 复核
 setup_auto_proc; mock_total 430000
 rm -rf "$TMP/proc/5000/task"/*/cgroup; rm -f "$TMP/proc/5000/cgroup"
 printf '200' > "$TMP/proc/5000/oom_score_adj"
-run_alt_fake "$TMP/profiles-norules" "none=0,0" mode gaming
+run_alt_fake "$TMP/ext-norules" "none=0,0" mode gaming
 check_eq "门控: 不可读 + oom_score_adj=200 不上大核(30)" "30" "$(cat "$MOCK_STATE/affinity/5000")"
-run_alt "$TMP/profiles-norules" mode normal
+run_alt "$TMP/ext-norules" mode normal
 printf '0' > "$TMP/proc/5000/oom_score_adj"
-run_alt_fake "$TMP/profiles-norules" "none=0,0" mode gaming
+run_alt_fake "$TMP/ext-norules" "none=0,0" mode gaming
 check_eq "门控: 不可读 + oom_score_adj=0 允许上大核" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
-run_alt "$TMP/profiles-norules" mode normal
+run_alt "$TMP/ext-norules" mode normal
 teardown_auto_proc
 
 # 2f-4 已分类 small 不会被均值重审；WORK 平均 50% 但未达尖峰也不升；达到尖峰即升
 setup_auto_proc; mock_total 440000
 export THREAD_NOW=1700001000
-run_alt_fake "$TMP/profiles-norules" "none=0,0" mode gaming
+run_alt_fake "$TMP/ext-norules" "none=0,0" mode gaming
 set_auto_thread 5006 "WorkerBurst" 0 0
-run_alt_fake "$TMP/profiles-norules" "5006=50,5" thread apply
+run_alt_fake "$TMP/ext-norules" "5006=50,5" thread apply
 check_eq "WORK 均值50%未达尖峰: 保持前台小核(f)" "f" "$(cat "$MOCK_STATE/affinity/5006")"
-mock_total 441600; run_alt_fake "$TMP/profiles-norules" "5006=50,5" thread apply
+mock_total 441600; run_alt_fake "$TMP/ext-norules" "5006=50,5" thread apply
 check_eq "WORK 均值50%(2轮)未达尖峰: 仍 f" "f" "$(cat "$MOCK_STATE/affinity/5006")"
-mock_total 443200; run_alt_fake "$TMP/profiles-norules" "5006=65,5" thread apply
+mock_total 443200; run_alt_fake "$TMP/ext-norules" "5006=65,5" thread apply
 check_eq "WORK 峰值65%: 临时升共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5006")"
 # 短命线程退出后清理：sample/applied/obs 无残留
 mkdir -p "$TMP/proc/5000/task/5012"
 printf 'Ghost\n' > "$TMP/proc/5000/task/5012/comm"
 printf '5012 (Ghost) S 1 1 0 0 0 0 0 0 0 0 10 0 0 0 0\n' > "$TMP/proc/5000/task/5012/stat"
-mock_total 444800; run_alt_fake "$TMP/profiles-norules" "5012=0,0" thread apply
+mock_total 444800; run_alt_fake "$TMP/ext-norules" "5012=0,0" thread apply
 rm -rf "$TMP/proc/5000/task/5012"
-mock_total 446400; run_alt_fake "$TMP/profiles-norules" "none=0,0" thread apply
-check_eq "短命退出: sample 无 5012" 0 "$(grep -c '^5012|' "$SCHED_HOME/state/thread_sample" 2>/dev/null || true)"
-check_eq "短命退出: applied 无 5012" 0 "$(grep -c '^5012|' "$SCHED_HOME/state/thread_applied" 2>/dev/null || true)"
-check_eq "短命退出: obs 无 5012" 0 "$(grep -c '^5012|' "$SCHED_HOME/state/thread_obs" 2>/dev/null || true)"
-run_alt "$TMP/profiles-norules" mode normal
+mock_total 446400; run_alt_fake "$TMP/ext-norules" "none=0,0" thread apply
+check_eq "短命退出: sample 无 5012" 0 "$(grep -c '^5012|' "$SCHED_HOME/state/ext/thread/thread_sample" 2>/dev/null || true)"
+check_eq "短命退出: applied 无 5012" 0 "$(grep -c '^5012|' "$SCHED_HOME/state/ext/thread/thread_applied" 2>/dev/null || true)"
+check_eq "短命退出: obs 无 5012" 0 "$(grep -c '^5012|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null || true)"
+run_alt "$TMP/ext-norules" mode normal
 
 # 2f-5 线程名变化（comm 变化）与 tid 复用/重启 → 重新观察（不沿用旧分类）
 setup_auto_proc; mock_total 460000
 export THREAD_NOW=1700002000
-run_alt_fake "$TMP/profiles-norules" "5003=0,0" mode gaming
+run_alt_fake "$TMP/ext-norules" "5003=0,0" mode gaming
 check_eq "comm 变化前: 5003 small f" "f" "$(cat "$MOCK_STATE/affinity/5003")"
 set_auto_thread 5003 "Mystery2" 300 0
-mock_total 461600; run_alt_fake "$TMP/profiles-norules" "5003=75,0" thread apply
+mock_total 461600; run_alt_fake "$TMP/ext-norules" "5003=75,0" thread apply
 check_eq "comm 变化: 重新观察峰值75% → 共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5003")"
-check_eq "comm 变化: 观察记录更新 big" "5003|Mystery2|big" "$(grep '^5003|' "$SCHED_HOME/state/thread_obs" 2>/dev/null)"
+check_eq "comm 变化: 观察记录更新 big" "5003|Mystery2|big" "$(grep '^5003|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null)"
 # tid 复用/重启（同 comm、ticks 回绕）→ 旧分类失效重新观察
-mock_total 463200; run_alt_fake "$TMP/profiles-norules" "5003=0,0" thread apply
+mock_total 463200; run_alt_fake "$TMP/ext-norules" "5003=0,0" thread apply
 set_auto_thread 5003 "Mystery2" 0 0
-mock_total 464800; run_alt_fake "$TMP/profiles-norules" "5003=20,1" thread apply
+mock_total 464800; run_alt_fake "$TMP/ext-norules" "5003=20,1" thread apply
 check_eq "tid 重启: 重新观察 low → 小核 f" "f" "$(cat "$MOCK_STATE/affinity/5003")"
-check_eq "tid 重启: 观察记录更新 small" "5003|Mystery2|small" "$(grep '^5003|' "$SCHED_HOME/state/thread_obs" 2>/dev/null)"
-run_alt "$TMP/profiles-norules" mode normal
+check_eq "tid 重启: 观察记录更新 small" "5003|Mystery2|small" "$(grep '^5003|' "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null)"
+run_alt "$TMP/ext-norules" mode normal
 teardown_auto_proc
 
 # 2f-6 规则优先：规则 80 的 UNKNOWN 线程不被角色/观察/尖峰改写
 setup_auto_proc; mock_total 470000
-mkdir -p "$SCHED_HOME/conf"
-printf 'com.example.game{Mystery}=7\ncom.example.game=little\n' > "$SCHED_HOME/conf/threads.conf"
+mkdir -p "$SCHED_HOME/conf/ext/thread"
+printf 'com.example.game{Mystery}=7\ncom.example.game=little\n' > "$SCHED_HOME/conf/ext/thread/threads.conf"
 export THREAD_NOW=1700002500
 run_fake "none=0,0" mode gaming
 check_eq "规则优先: Mystery=规则80" "80" "$(cat "$MOCK_STATE/affinity/5003")"
 mock_total 471600; run_fake "5003=95,100" thread apply
 check_eq "规则优先: 高尖峰后仍 80" "80" "$(cat "$MOCK_STATE/affinity/5003")"
-check_eq "规则优先: 不产生观察记录" 0 "$(cat "$SCHED_HOME/state/thread_obs" 2>/dev/null | grep -c '^5003|')"
-check_eq "规则优先: 不产生 pending" 0 "$([ -f "$SCHED_HOME/state/thread_pending" ] && echo 1 || echo 0)"
-rm -f "$SCHED_HOME/conf/threads.conf"
+check_eq "规则优先: 不产生观察记录" 0 "$(cat "$SCHED_HOME/state/ext/thread/thread_obs" 2>/dev/null | grep -c '^5003|')"
+check_eq "规则优先: 不产生 pending" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_pending" ] && echo 1 || echo 0)"
+rm -f "$SCHED_HOME/conf/ext/thread/threads.conf"
 run mode normal
 teardown_auto_proc
 
 # 2f-7 兼容：旧 6 字段 thread_active + 旧 4 字段 thread_sample
 setup_auto_proc; mock_total 490000
 export THREAD_NOW=1700003000
-printf 'auto|-|2|5|2|1' > "$SCHED_HOME/state/thread_active"
-printf '490000|com.example.game|1\n5000|0|0|UnityMain\n5002|0|0|RenderThread\n5003|0|0|Mystery\n' > "$SCHED_HOME/state/thread_sample"
+printf 'auto|-|2|5|2|1' > "$SCHED_HOME/state/ext/thread/thread_active"
+printf '490000|com.example.game|1\n5000|0|0|UnityMain\n5002|0|0|RenderThread\n5003|0|0|Mystery\n' > "$SCHED_HOME/state/ext/thread/thread_sample"
 run_fake "none=0,0" thread apply
 check_eq "旧格式兼容: 首轮退出码" 0 "$LAST_RC"
 run_fake "none=0,0" thread apply
@@ -927,11 +1110,11 @@ unset THREAD_NOW
 # 2f-8 tid 复用不继承旧观察（同 shell 进程内连续多轮，模拟 daemon 常驻；直接调用线程函数）
 setup_auto_proc; mock_total 500000
 export THREAD_NOW=1700004000
-run_alt_fake "$TMP/profiles-norules" "5003=0,0" mode gaming
+run_alt_fake "$TMP/ext-norules" "5003=0,0" mode gaming
 check_eq "tid 复用旧值: 首轮 small f" "f" "$(cat "$MOCK_STATE/affinity/5003")"
 # 模拟 daemon 同一进程内：缓存被清理后新出现同名线程，脏缓存不应左右新轮
 _inproc_out=$(SCHED_ROOT="$ROOT" sh -c '
-  . "$SCHED_ROOT/lib/common.sh"; . "$SCHED_ROOT/lib/cpu.sh"; . "$SCHED_ROOT/lib/cpuset.sh"; . "$SCHED_ROOT/lib/threads.sh"; . "$SCHED_ROOT/lib/app.sh"
+  . "$SCHED_ROOT/lib/common.sh"; . "$SCHED_ROOT/lib/cpu.sh"; . "$SCHED_ROOT/lib/app.sh"; . "$SCHED_ROOT/lib/ext.sh"; EXT_ID=thread; EXT_DIR="$SCHED_ROOT/ext/thread"; . "$SCHED_ROOT/ext/thread/ext.sh"
   THREAD_TEST_SAMPLE="5003=5,1"; export THREAD_TEST_SAMPLE
   thread_active_parse || exit 1
   P="$SCHED_PROC"
@@ -943,11 +1126,12 @@ _inproc_out=$(SCHED_ROOT="$ROOT" sh -c '
 ' 2>&1)
 check_contains "tid 复用: 新进程内观察记录 small(不新增 pending)" "5003|5003|Mystery|small" "$_inproc_out"
 check_eq "tid 复用: 观察 small 仍 f" "f" "$(cat "$MOCK_STATE/affinity/5003")"
-run_alt "$TMP/profiles-norules" mode normal
+run_alt "$TMP/ext-norules" mode normal
 teardown_auto_proc
 unset THREAD_NOW
 
-check_contains "daemon 线程启用 1s 轮询" 'if [ -f "$STATE_THREAD_ACTIVE" ]; then' "$(cat "$ROOT/daemon.sh")"
+check_contains "daemon 扩展轮询 ext_poll_all" 'ext_poll_all "$_ext_force"' "$(cat "$ROOT/daemon.sh")"
+check_contains "daemon 扩展间隔 ext_interval_all" 'ext_interval_all' "$(cat "$ROOT/daemon.sh")"
 
 # ---- 3. benchmark ----
 run mode benchmark
@@ -1089,12 +1273,12 @@ setup_game_proc
 run mode gaming
 check_eq "restore 前 cpuset top-app=gaming 值" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
 check_eq "restore 前线程已绑定(UnityMain=80)" "80" "$(cat "$MOCK_STATE/affinity/4242")"
-check_contains "restore 前存在线程绑定记录" "4242|80|UnityMain" "$(cat "$SCHED_HOME/state/thread_applied")"
+check_contains "restore 前存在线程绑定记录" "4242|80|UnityMain" "$(cat "$SCHED_HOME/state/ext/thread/thread_applied")"
 run restore
 check_eq "restore 恢复线程 UnityMain=ff" "ff" "$(cat "$MOCK_STATE/affinity/4242")"
 check_eq "restore 恢复线程 Worker Thread=ff" "ff" "$(cat "$MOCK_STATE/affinity/4244")"
-check_eq "restore 删除 thread_applied" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
-check_eq "restore 删除 thread_active" 0 "$([ -f "$SCHED_HOME/state/thread_active" ] && echo 1 || echo 0)"
+check_eq "restore 删除 thread_applied" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_applied" ] && echo 1 || echo 0)"
+check_eq "restore 删除 thread_active" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo 1 || echo 0)"
 teardown_game_proc
 check_eq "restore 退出码" 0 "$LAST_RC"
 check_eq "restore policy0 governor" schedutil "$(cat "$P0/scaling_governor")"
@@ -1119,10 +1303,10 @@ check_eq "restore 清理状态文件" 0 "$([ -f "$SCHED_HOME/state/summary.txt" 
 check_eq "restore cpuset top-app=0-7" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
 check_eq "restore cpuset foreground=0-5" "0-5" "$(cat "$SCHED_DEV_ROOT/cpuset/foreground/cpus")"
 check_eq "restore cpuset background=0-3" "0-3" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
-check_eq "restore 删除 cpuset 基线文件" 0 "$([ -f "$SCHED_HOME/state/cpuset_baseline" ] && echo 1 || echo 0)"
+check_eq "restore 删除 cpuset 基线文件" 0 "$([ -f "$SCHED_HOME/state/ext/thread/cpuset_baseline" ] && echo 1 || echo 0)"
 # restore 会删除 state/thread_engine；后续用例继续验证内置线程调度
-mkdir -p "$SCHED_HOME/state"
-printf '1' > "$SCHED_HOME/state/thread_engine"
+mkdir -p "$SCHED_HOME/state/ext/thread"
+printf '1' > "$SCHED_HOME/state/ext/thread/thread_engine"
 
 # ---- 9. 内置调度：始终自己写 CPU/GPU，也不改外部管理器文件 ----
 mkdir -p "$SCHED_DEV_ROOT/fas_rs" "$SCHED_SDCARD/Android/yc/uperf"
@@ -1206,7 +1390,7 @@ while [ "$(cat "$SCHED_HOME/state/mode_applied" 2>/dev/null)" != "benchmark" ] &
 done
 check_eq "daemon: benchmark 已应用" benchmark "$(cat "$SCHED_HOME/state/mode_applied")"
 check_eq "daemon: 切 benchmark 恢复线程 UnityMain=ff" "ff" "$(cat "$MOCK_STATE/affinity/4242" 2>/dev/null)"
-check_eq "daemon: 切 benchmark 清理线程状态" 0 "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo 1 || echo 0)"
+check_eq "daemon: 切 benchmark 清理线程状态" 0 "$([ -f "$SCHED_HOME/state/ext/thread/thread_applied" ] && echo 1 || echo 0)"
 teardown_game_proc
 printf '%s' "$(( $(date +%s) - 1 ))" > "$SCHED_HOME/state/benchmark_deadline"
 _i=0
@@ -1427,19 +1611,19 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 # 平台探测缓存（v1.2.2 性能优化）：mode 等写操作写缓存，json 只读不写，detect 绕过缓存
 _pc="$SCHED_HOME/state/platform.cache"
-check_eq "平台缓存: mode 后生成" "1.2.2|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 后生成" "2.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 rm -f "$_pc"
 run json
 check_eq "平台缓存: json 只读不创建缓存" 0 "$([ -f "$_pc" ] && echo 1 || echo 0)"
 check_contains "平台缓存: 无缓存 json 仍识别 sm4375" '"id":"sm4375"' "$OUT"
 run mode normal
-check_eq "平台缓存: mode 写回缓存" "1.2.2|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 写回缓存" "2.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 printf '0.0.0|sm4375\n' > "$_pc"
 run json
 check_contains "平台缓存: 旧版本缓存失效重探测" '"id":"sm4375"' "$OUT"
 check_eq "平台缓存: json 不覆盖旧缓存" "0.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 run mode normal
-check_eq "平台缓存: mode 刷新失效缓存" "1.2.2|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 刷新失效缓存" "2.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 # 带应用规则时 json 同步反映
 run app set com.example.json gaming
 run json
@@ -1598,7 +1782,7 @@ cp "$SCHED_DEV_ROOT/cpuset/top-app/cpus" "$TMP/cpuset_top.bak"
 cp "$SCHED_DEV_ROOT/cpuset/background/cpus" "$TMP/cpuset_bg.bak"
 run mode gaming
 check_eq "单集群: gaming 退出码" 0 "$LAST_RC"
-check_eq "单集群: 不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "单集群: 不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo yes || echo no)"
 check_eq "单集群: cpuset top-app 保持原值" "$(cat "$TMP/cpuset_top.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
 check_eq "单集群: cpuset background 保持原值" "$(cat "$TMP/cpuset_bg.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
 check_contains "单集群: 日志记录跳过" "单一 CPU 集群" "$(cat "$SCHED_HOME/log/sched.log" 2>/dev/null)"
@@ -1619,7 +1803,7 @@ rm -f "$GPU/min_gpuclk" "$GPU/max_gpuclk" "$GPU/governor"
 mv "$TMP/gpu_devfreq.bak" "$GPU/devfreq"
 mv "$TMP/policy6.bak" "$P6"
 run mode gaming
-check_eq "恢复双集群: thread_active 重新生成" "yes" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "恢复双集群: thread_active 重新生成" "yes" "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo yes || echo no)"
 run mode normal
 
 # GPU 改为百分比后，新平台按自己的频点表锁最高档（模拟 SM4850：最高 840MHz）
@@ -1667,7 +1851,7 @@ check_eq "三集群: 中间集群 max 100%→2.2GHz" 2200000 "$(cat "$P4/scaling
 check_eq "三集群: 中间集群 min 100%→2.2GHz" 2200000 "$(cat "$P4/scaling_min_freq")"
 check_eq "三集群: 最高集群 max 100%→2.3GHz" 2300000 "$(cat "$P6/scaling_max_freq")"
 check_eq "三集群: 小核 max 100%→1.8GHz" 1800000 "$(cat "$P0/scaling_max_freq")"
-check_eq "三集群: thread_active 已生成" "yes" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "三集群: thread_active 已生成" "yes" "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo yes || echo no)"
 OUT=$(sh "$SCHED" thread 2>&1)
 check_contains "三集群: 大核共享池含中间集群" "大核共享池: CPU 7 6 5 4 (mask f0)" "$OUT"
 run mode normal
@@ -1681,12 +1865,12 @@ run mode normal
 
 # ---- 13e. 内置线程调度总开关（默认关，实验性；sched thread on|off）----
 run mode normal
-rm -f "$SCHED_HOME/state/thread_engine"
+rm -f "$SCHED_HOME/state/ext/thread/thread_engine"
 run thread status
 check_contains "线程开关: 默认显示已关闭" "线程调度引擎: 已关闭" "$OUT"
 run mode gaming
 check_eq "线程开关: 默认 gaming 退出码" 0 "$LAST_RC"
-check_eq "线程开关: 默认 gaming 不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "线程开关: 默认 gaming 不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo yes || echo no)"
 check_eq "线程开关: 默认 gaming cpuset top-app 保持原值" "$(cat "$TMP/cpuset_top.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
 check_eq "线程开关: 默认 gaming cpuset background 保持原值" "$(cat "$TMP/cpuset_bg.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
 check_contains "线程开关: 默认 gaming 摘要标记线程调度已关闭" "线程调度: 已关闭" "$(cat "$SCHED_HOME/state/summary.txt")"
@@ -1700,39 +1884,39 @@ _json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.std
 check_eq "线程开关: 默认 json switches.thread=false" "ok" "$_json_ok"
 run thread apply
 check_eq "线程开关: 关闭时 thread apply 拒绝" 1 "$LAST_RC"
-check_contains "线程开关: apply 提示已关闭" "内置线程调度已关闭" "$OUT"
+check_contains "线程开关: apply 提示已关闭" "线程调度扩展已关闭" "$OUT"
 run thread on
 check_eq "线程开关: on 退出码" 0 "$LAST_RC"
-check_eq "线程开关: on 后 thread_engine=1" "1" "$(cat "$SCHED_HOME/state/thread_engine")"
-check_eq "线程开关: on 后 gaming 生成 thread_active" "yes" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "线程开关: on 后 thread_engine=1" "1" "$(cat "$SCHED_HOME/state/ext/thread/thread_engine")"
+check_eq "线程开关: on 后 gaming 生成 thread_active" "yes" "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo yes || echo no)"
 check_eq "线程开关: on 后 cpuset top-app=all(0-7)" "0-7" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
 OUT=$(sh "$SCHED" json 2>&1)
 _json_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["switches"]["thread"] is True and d["thread"]["enabled"] is True; print("ok")' 2>/dev/null)
 check_eq "线程开关: on 后 json switches.thread=true" "ok" "$_json_ok"
 run thread off
 check_eq "线程开关: off 退出码" 0 "$LAST_RC"
-check_eq "线程开关: 写入 state/thread_engine=0" "0" "$(cat "$SCHED_HOME/state/thread_engine")"
-check_eq "线程开关: off 后不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
-check_eq "线程开关: off 后清理 thread_sample" "no" "$([ -f "$SCHED_HOME/state/thread_sample" ] && echo yes || echo no)"
-check_eq "线程开关: off 后清理 thread_applied" "no" "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo yes || echo no)"
+check_eq "线程开关: 写入 state/thread_engine=0" "0" "$(cat "$SCHED_HOME/state/ext/thread/thread_engine")"
+check_eq "线程开关: off 后不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo yes || echo no)"
+check_eq "线程开关: off 后清理 thread_sample" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_sample" ] && echo yes || echo no)"
+check_eq "线程开关: off 后清理 thread_applied" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_applied" ] && echo yes || echo no)"
 check_eq "线程开关: off 后 cpuset top-app 恢复原值" "$(cat "$TMP/cpuset_top.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/top-app/cpus")"
 check_eq "线程开关: off 后 cpuset background 恢复原值" "$(cat "$TMP/cpuset_bg.bak")" "$(cat "$SCHED_DEV_ROOT/cpuset/background/cpus")"
-check_contains "线程开关: off 输出提示" "内置线程调度: 已关闭" "$OUT"
+check_contains "线程开关: off 输出提示" "线程调度扩展: 已关闭" "$OUT"
 run mode gaming
-check_eq "线程开关: off 下切 gaming 仍不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "线程开关: off 下切 gaming 仍不生成 thread_active" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo yes || echo no)"
 run mode normal
-check_eq "线程开关: 回到 normal 后清理 thread_active" "no" "$([ -f "$SCHED_HOME/state/thread_active" ] && echo yes || echo no)"
+check_eq "线程开关: 回到 normal 后清理 thread_active" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_active" ] && echo yes || echo no)"
 run thread on
-check_eq "线程开关: 无激活模式时也能打开" "1" "$(cat "$SCHED_HOME/state/thread_engine")"
+check_eq "线程开关: 无激活模式时也能打开" "1" "$(cat "$SCHED_HOME/state/ext/thread/thread_engine")"
 run thread off
-check_eq "线程开关: 无激活模式时也能关闭" "0" "$(cat "$SCHED_HOME/state/thread_engine")"
-rm -f "$SCHED_HOME/state/thread_engine"
+check_eq "线程开关: 无激活模式时也能关闭" "0" "$(cat "$SCHED_HOME/state/ext/thread/thread_engine")"
+rm -f "$SCHED_HOME/state/ext/thread/thread_engine"
 
 # ---- 13f. 按应用「不接管线程」/ 火影推荐 / Unity 引擎特征 ----
 setup_auto_proc
 mock_total 300000
 export THREAD_NOW=1700005000
-printf '1' > "$SCHED_HOME/state/thread_engine"
+printf '1' > "$SCHED_HOME/state/ext/thread/thread_engine"
 run mode gaming
 check_eq "不接管线程: 初始 UnityMain 绑定共享大核 c0" "c0" "$(cat "$MOCK_STATE/affinity/5000")"
 run app set com.example.game gaming
@@ -1748,9 +1932,9 @@ check_eq "不接管线程: 释放 UnityMain→ff" "ff" "$(cat "$MOCK_STATE/affin
 check_eq "不接管线程: 释放 RenderThread→ff" "ff" "$(cat "$MOCK_STATE/affinity/5002")"
 check_eq "不接管线程: 释放 Worker→ff" "ff" "$(cat "$MOCK_STATE/affinity/5001")"
 check_eq "不接管线程: 释放 Loader→ff" "ff" "$(cat "$MOCK_STATE/affinity/5003")"
-check_eq "不接管线程: 清理 thread_applied" "no" "$([ -f "$SCHED_HOME/state/thread_applied" ] && echo yes || echo no)"
-check_eq "不接管线程: 清理 thread_sample" "no" "$([ -f "$SCHED_HOME/state/thread_sample" ] && echo yes || echo no)"
-check_eq "不接管线程: 清理 thread_pending" "no" "$([ -f "$SCHED_HOME/state/thread_pending" ] && echo yes || echo no)"
+check_eq "不接管线程: 清理 thread_applied" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_applied" ] && echo yes || echo no)"
+check_eq "不接管线程: 清理 thread_sample" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_sample" ] && echo yes || echo no)"
+check_eq "不接管线程: 清理 thread_pending" "no" "$([ -f "$SCHED_HOME/state/ext/thread/thread_pending" ] && echo yes || echo no)"
 mock_total 301600; run thread apply
 check_eq "不接管线程: 重复轮询不写 affinity(保持 ff)" "ff" "$(cat "$MOCK_STATE/affinity/5000")"
 run app nothread com.example.game off
@@ -1783,14 +1967,14 @@ check_contains "引擎特征: FMOD 识别为 Unity" "引擎特征: Unity" "$OUT"
 run mode normal
 teardown_auto_proc
 unset THREAD_NOW
-rm -f "$SCHED_HOME/state/thread_engine"
+rm -f "$SCHED_HOME/state/ext/thread/thread_engine"
 
 # ---- 14. WebUI 更新检查静态检查（无服务器，直连 GitHub 公开接口）----
 _web=$(cat "$ROOT/magisk/webroot/index.html")
 check_contains "WebUI 含检查更新按钮" 'id="upd-check"' "$_web"
 check_contains "WebUI 直连 GitHub Release 接口" 'api.github.com/repos/' "$_web"
 check_contains "WebUI 备用源 jsDelivr module.prop" 'cdn.jsdelivr.net/gh/' "$_web"
-check_contains "WebUI 外部链接仅允许本仓库" 'hao553\/Fnn\/' "$_web"
+check_contains "WebUI 外部链接仅允许本仓库" 'github\.com\/hao553\/Fnn' "$_web"
 
 # ---- 15. v1.1.2 精简与反馈信息静态检查 ----
 check_not_contains "WebUI 已移除本次操作卡片" 'id="ops"' "$_web"
@@ -1814,24 +1998,24 @@ check_contains "WebUI 含英文模式标签" 'data-en="Performance mode"' "$_web
 check_contains "WebUI 含英文状态摘要" 'data-en="Status summary"' "$_web"
 check_contains "WebUI 含语言切换逻辑" 'function applyLang' "$_web"
 check_contains "WebUI 语言设置持久化" "fnn_lang" "$_web"
-check_contains "WebUI 反馈卡片版本已更新" 'Fnn v1.2.2' "$_web"
+check_contains "WebUI 反馈卡片版本已更新" 'Fnn v2.0.0' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.1.2" 'Fnn v1.1.2' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.2.0" 'Fnn v1.2.0' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.2.1" 'Fnn v1.2.1' "$_web"
-check_contains "README 标注 v1.2.2" 'v1.2.2' "$(cat "$ROOT/README.md")"
-check_contains "README_EN 标注 v1.2.2" 'v1.2.2' "$(cat "$ROOT/README_EN.md")"
-check_contains "module.prop 版本 v1.2.2" 'version=v1.2.2' "$_prop"
-check_contains "module.prop versionCode 25" 'versionCode=25' "$_prop"
+check_contains "README 标注 v2.0.0" 'v2.0.0' "$(cat "$ROOT/README.md")"
+check_contains "README_EN 标注 v2.0.0" 'v2.0.0' "$(cat "$ROOT/README_EN.md")"
+check_contains "module.prop 版本 v2.0.0" 'version=v2.0.0' "$_prop"
+check_contains "module.prop versionCode 30" 'versionCode=30' "$_prop"
 
 # ---- 17b. v1.2.1 内置线程调度开关静态检查 ----
 check_contains "WebUI 含内置线程调度开关" 'id="thread-switch"' "$_web"
-check_contains "WebUI 含英文线程调度标题" 'data-en="Built-in thread scheduling"' "$_web"
+check_contains "WebUI 含英文线程调度标题" 'data-en="Thread scheduling extension"' "$_web"
 check_contains "WebUI 线程开关调用 thread on/off" "'thread on' : 'thread off'" "$_web"
 check_contains "WebUI 状态页读取 switches.thread" 'sw.thread === false' "$_web"
 check_contains "WebUI 有线程开关事件绑定" "\$('thread-switch').addEventListener" "$_web"
 check_contains "web.awk 输出 switches.thread" 'thread_val' "$(cat "$ROOT/lib/web.awk")"
-check_contains "脚本含 thread_engine_enabled" 'thread_engine_enabled()' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "脚本支持 THREAD_ENGINE_ENABLED 配置" 'THREAD_ENGINE_ENABLED' "$(cat "$ROOT/lib/common.sh")"
+check_contains "脚本含 thread_engine_enabled" 'thread_engine_enabled()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "脚本支持 THREAD_ENGINE_ENABLED 配置" 'THREAD_ENGINE_ENABLED' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
 check_contains "sched 帮助含 thread on|off" 'thread [status|apply|on|off]' "$(cat "$ROOT/sched")"
 check_contains "README 说明关闭内置线程调度" 'sched thread off' "$(cat "$ROOT/README.md")"
 check_contains "README_EN 说明关闭内置线程调度" 'sched thread off' "$(cat "$ROOT/README_EN.md")"
@@ -1842,13 +2026,13 @@ check_contains "WebUI 含线程策略下拉" 'select.rule-thread' "$_web"
 check_contains "WebUI 调用 app nothread" 'app nothread' "$_web"
 check_contains "WebUI 线程说明标记实验性" '实验性' "$_web"
 check_contains "WebUI 提示不要同开外部CPU调频" '外部 CPU 频率调度' "$_web"
-check_contains "threads.sh 共享大核池输出" '大核共享池' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "threads.sh 尖峰参数" 'TH_ACTIVE_SPIKE_PCT' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "threads.sh Unity 引擎特征" 'thread_comm_is_unity' "$(cat "$ROOT/lib/threads.sh")"
+check_contains "threads.sh 共享大核池输出" '大核共享池' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "threads.sh 尖峰参数" 'TH_ACTIVE_SPIKE_PCT' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "threads.sh Unity 引擎特征" 'thread_comm_is_unity' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
 check_contains "app.sh 不接管线程查询" 'app_thread_is_nothread' "$(cat "$ROOT/lib/app.sh")"
-check_contains "gaming.conf 尖峰参数" 'THREAD_SPIKE_PCT=60' "$(cat "$ROOT/profiles/gaming.conf")"
+check_contains "gaming.conf 尖峰参数" 'THREAD_SPIKE_PCT=60' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
 check_contains "gaming.conf GPU 最低 70%" 'GPU_MIN_PCT=70' "$(cat "$ROOT/profiles/gaming.conf")"
-check_contains "common.sh 内置线程默认关" 'THREAD_ENGINE_ENABLED:=0' "$(cat "$ROOT/lib/common.sh")"
+check_contains "ext.sh 内置线程默认关" 'THREAD_ENGINE_ENABLED:=0' "$(cat "$ROOT/ext/thread/ext.sh")"
 check_contains "README 说明不接管线程" '不接管线程' "$(cat "$ROOT/README.md")"
 check_contains "README 说明不要同开外部CPU调频" '外部 CPU 频率调度' "$(cat "$ROOT/README.md")"
 check_contains "README_EN 说明 Threads off" 'Threads off' "$(cat "$ROOT/README_EN.md")"
@@ -1858,35 +2042,35 @@ check_contains "sched 帮助含 app nothread" 'nothread <包名> on|off' "$(cat 
 # ---- 17d. v1.2.2 两级分级 / 未知观察 / 短窗尖峰 / GPU 490MHz 静态检查 ----
 check_contains "v1.2.2 WebUI 两级分级说明" '两级分级' "$_web"
 check_contains "v1.2.2 WebUI 500ms 短窗尖峰说明" '500ms 短窗尖峰' "$_web"
-check_contains "v1.2.2 WebUI 反馈版本" 'Fnn v1.2.2' "$_web"
-check_contains "v1.2.2 threads.sh 短窗采样函数" 'thread_sample_window()' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh 未知观察函数" 'thread_observe_unknown()' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh 小核前台掩码" 'THREAD_MASK_LITTLE_FG=' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh 小核后台掩码" 'THREAD_MASK_LITTLE_BG=' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh 唤醒门槛" 'TH_ACTIVE_SPIKE_WAKE' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh 观察状态" 'STATE_THREAD_OBS' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh 小核分组输出" '小核分组: 前台工作 CPU' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh Low 含 GC Thread" 'GC Thread' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh MainThread 关键角色" 'MainThread' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh FMOD/Choreograph 归 WORK" '*FMOD*' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "v1.2.2 threads.sh 临时尖峰标记" 'TH_TEMP_' "$(cat "$ROOT/lib/threads.sh")"
+check_contains "v1.2.2 WebUI 反馈版本" 'Fnn v2.0.0' "$_web"
+check_contains "v1.2.2 threads.sh 短窗采样函数" 'thread_sample_window()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh 未知观察函数" 'thread_observe_unknown()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh 小核前台掩码" 'THREAD_MASK_LITTLE_FG=' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh 小核后台掩码" 'THREAD_MASK_LITTLE_BG=' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh 唤醒门槛" 'TH_ACTIVE_SPIKE_WAKE' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh 观察状态" 'STATE_THREAD_OBS' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh 小核分组输出" '小核分组: 前台工作 CPU' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh Low 含 GC Thread" 'GC Thread' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh MainThread 关键角色" 'MainThread' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh FMOD/Choreograph 归 WORK" '*FMOD*' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "v1.2.2 threads.sh 临时尖峰标记" 'TH_TEMP_' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
 check_contains "v1.2.2 threads.sh 状态文件注释" '|up(临时尖峰标记)' "$(cat "$ROOT/README.md")"
 check_contains "v1.2.2 gaming.conf GPU 显式 490MHz" 'GPU_MIN_MHZ=490' "$(cat "$ROOT/profiles/gaming.conf")"
-check_contains "v1.2.2 gaming.conf 短窗 500ms" 'THREAD_SAMPLE_MS=500' "$(cat "$ROOT/profiles/gaming.conf")"
-check_contains "v1.2.2 gaming.conf 观察期 2000ms" 'THREAD_OBSERVE_MS=2000' "$(cat "$ROOT/profiles/gaming.conf")"
-check_contains "v1.2.2 gaming.conf 观察采样 250ms" 'THREAD_OBS_SAMPLE_MS=250' "$(cat "$ROOT/profiles/gaming.conf")"
-check_contains "v1.2.2 gaming.conf 观察峰值 60" 'THREAD_OBS_PEAK_PCT=60' "$(cat "$ROOT/profiles/gaming.conf")"
-check_contains "v1.2.2 gaming.conf 观察均值 30" 'THREAD_OBS_AVG_PCT=30' "$(cat "$ROOT/profiles/gaming.conf")"
-check_contains "v1.2.2 gaming.conf 尖峰唤醒 20" 'THREAD_SPIKE_WAKE=20' "$(cat "$ROOT/profiles/gaming.conf")"
-check_contains "v1.2.2 gaming.conf 单窗尖峰" 'THREAD_SPIKE_WINDOWS=1' "$(cat "$ROOT/profiles/gaming.conf")"
+check_contains "v1.2.2 gaming.conf 短窗 500ms" 'THREAD_SAMPLE_MS=500' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
+check_contains "v1.2.2 gaming.conf 观察期 2000ms" 'THREAD_OBSERVE_MS=2000' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
+check_contains "v1.2.2 gaming.conf 观察采样 250ms" 'THREAD_OBS_SAMPLE_MS=250' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
+check_contains "v1.2.2 gaming.conf 观察峰值 60" 'THREAD_OBS_PEAK_PCT=60' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
+check_contains "v1.2.2 gaming.conf 观察均值 30" 'THREAD_OBS_AVG_PCT=30' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
+check_contains "v1.2.2 gaming.conf 尖峰唤醒 20" 'THREAD_SPIKE_WAKE=20' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
+check_contains "v1.2.2 gaming.conf 单窗尖峰" 'THREAD_SPIKE_WINDOWS=1' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
 check_contains "v1.2.2 README 两级分级" '两级分级' "$(cat "$ROOT/README.md")"
 check_contains "v1.2.2 README 490MHz" '490MHz' "$(cat "$ROOT/README.md")"
 check_contains "v1.2.2 README 观察2s" '观察 2s' "$(cat "$ROOT/README.md")"
 check_contains "v1.2.2 README_EN two-level split" 'two-level split' "$(cat "$ROOT/README_EN.md")"
 check_contains "v1.2.2 README_EN 490MHz" '490MHz' "$(cat "$ROOT/README_EN.md")"
 check_contains "v1.2.2 sched 帮助两级分级" '两级分级' "$(cat "$ROOT/sched")"
-check_contains "v1.2.2 common.sh 观察状态文件" 'STATE_THREAD_OBS=' "$(cat "$ROOT/lib/common.sh")"
-check_contains "v1.2.2 mode.sh restore 清理观察状态" 'STATE_THREAD_OBS' "$(cat "$ROOT/lib/mode.sh")"
+check_contains "v1.2.2 ext.sh 观察状态文件" 'STATE_THREAD_OBS=' "$(cat "$ROOT/ext/thread/ext.sh")"
+check_contains "v1.2.2 ext.sh restore 清理观察状态" 'STATE_THREAD_OBS' "$(cat "$ROOT/ext/thread/ext.sh")"
 check_contains "v1.2.2 customize 描述" '两级分级' "$(cat "$ROOT/magisk/customize.sh")"
 check_contains "v1.2.2 module.prop 描述" '两级分级' "$_prop"
 
@@ -1898,22 +2082,375 @@ check_contains "compile WebUI 调用 compile on" "runAction('compile on'" "$_web
 check_contains "compile WebUI 调用 compile off" "runAction('compile off'" "$_web"
 check_contains "compile 中文 WebUI 说明" '编译窗口' "$_web"
 check_contains "compile 英文 WebUI 说明" 'Compile window' "$_web"
-check_contains "compile threads.sh cmd_compile" 'cmd_compile()' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "compile threads.sh 状态解析" 'thread_compile_parse()' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "compile threads.sh 低载日志" '编译窗口结束：连续' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "compile threads.sh 状态文件" 'STATE_THREAD_COMPILE' "$(cat "$ROOT/lib/threads.sh")"
-check_contains "compile common.sh 状态变量" 'STATE_THREAD_COMPILE=' "$(cat "$ROOT/lib/common.sh")"
-check_contains "compile mode.sh 默认值" 'THREAD_COMPILE_MAX_MS=300000' "$(cat "$ROOT/lib/mode.sh")"
-check_contains "compile mode.sh restore 清理" 'STATE_THREAD_COMPILE' "$(cat "$ROOT/lib/mode.sh")"
-check_contains "compile gaming.conf 300s" 'THREAD_COMPILE_MAX_MS=300000' "$(cat "$ROOT/profiles/gaming.conf")"
+check_contains "compile threads.sh cmd_compile" 'cmd_compile()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "compile threads.sh 状态解析" 'thread_compile_parse()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "compile threads.sh 低载日志" '编译窗口结束：连续' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "compile threads.sh 状态文件" 'STATE_THREAD_COMPILE' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "compile ext.sh 状态变量" 'STATE_THREAD_COMPILE=' "$(cat "$ROOT/ext/thread/ext.sh")"
+check_contains "compile ext.sh 默认值" 'THREAD_COMPILE_MAX_MS=300000' "$(cat "$ROOT/ext/thread/ext.sh")"
+check_contains "compile ext.sh restore 清理" 'STATE_THREAD_COMPILE' "$(cat "$ROOT/ext/thread/ext.sh")"
+check_contains "compile gaming.conf 300s" 'THREAD_COMPILE_MAX_MS=300000' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
 check_contains "compile sched 用法" 'compile [on [秒]|off|status]' "$(cat "$ROOT/sched")"
-check_contains "compile sched 路由" 'compile) cmd_compile' "$(cat "$ROOT/sched")"
+check_contains "compile sched 路由" 'compile) ext_dispatch_cmd thread compile' "$(cat "$ROOT/sched")"
 check_contains "compile web.awk 字段" 'PS_THREAD_COMPILE' "$(cat "$ROOT/lib/web.awk")"
 check_contains "compile web.sh 环境" 'PS_THREAD_COMPILE=' "$(cat "$ROOT/lib/web.sh")"
 check_contains "compile README 说明" 'sched compile on' "$(cat "$ROOT/README.md")"
 check_contains "compile README_EN 说明" 'sched compile on' "$(cat "$ROOT/README_EN.md")"
 check_contains "compile customize 说明" 'sched compile on' "$(cat "$ROOT/magisk/customize.sh")"
 check_contains "compile module.prop 描述" '编译窗口' "$_prop"
+check_contains "auto-compile threads.sh 自动识别函数" 'thread_compile_auto_try()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "auto-compile threads.sh 特征词参数" 'THREAD_COMPILE_AUTO_HINTS' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "auto-compile threads.sh 冷却函数" 'thread_compile_cooldown_ok()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "auto-compile threads.sh 停用标记" 'STATE_THREAD_COMPILE_SUPPRESS' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
+check_contains "auto-compile ext.sh 状态变量" 'STATE_THREAD_COMPILE_AUTO=' "$(cat "$ROOT/ext/thread/ext.sh")"
+check_contains "auto-compile ext.sh 默认开" 'THREAD_COMPILE_AUTO=1' "$(cat "$ROOT/ext/thread/ext.sh")"
+check_contains "auto-compile gaming.conf 默认开" 'THREAD_COMPILE_AUTO=1' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
+check_contains "auto-compile gaming.conf 突发表" 'THREAD_COMPILE_AUTO_BURST=3' "$(cat "$ROOT/ext/thread/profiles/gaming.conf")"
+check_contains "auto-compile WebUI 来源判断" "cp.src === 'auto'" "$_web"
+check_contains "auto-compile WebUI 自动提示" '自动识别到着色器编译' "$_web"
+check_contains "auto-compile web.awk 来源字段" 'cparts[5] == "auto"' "$(cat "$ROOT/lib/web.awk")"
+check_contains "auto-compile thread_json 来源字段" 'cparts[5] == "auto"' "$(cat "$ROOT/ext/thread/lib/thread_json.awk")"
+check_contains "auto-compile sched 用法" '自动命中' "$(cat "$ROOT/sched")"
+check_contains "auto-compile customize 说明" '自动识别着色器编译' "$(cat "$ROOT/magisk/customize.sh")"
+
+# ---- 18. v2.0 扩展框架（核心 / 扩展分离、安装卸载、降级、迁移、模板） ----
+# 18a 无扩展降级（隔离 SCHED_HOME / SCHED_EXT_DIR，不影响主测试环境）
+_noext_home="$TMP/noext-home"; _noext_ext="$TMP/noext-ext"
+mkdir -p "$_noext_home" "$_noext_ext"
+run_noext() { OUT=$(SCHED_HOME="$_noext_home" SCHED_EXT_DIR="$_noext_ext" sh "$SCHED" "$@" 2>&1); LAST_RC=$?; }
+run_noext mode normal
+check_eq "无扩展: mode normal 退出码" 0 "$LAST_RC"
+run_noext json
+check_contains "无扩展: json ext_api=1" '"ext_api":1' "$OUT"
+check_contains "无扩展: json thread=null" '"thread":null' "$OUT"
+check_contains "无扩展: json mem=null" '"mem":null' "$OUT"
+check_contains "无扩展: json extensions 空" '"extensions":[]' "$OUT"
+if command -v python3 >/dev/null 2>&1; then
+  _ne_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ext_api"]==1 and d["thread"] is None and d["mem"] is None and d["extensions"]==[] and d["version"]=="2.0.0"; print("ok")' 2>/dev/null)
+  check_eq "无扩展: json 可解析且字段正确" ok "$_ne_ok"
+fi
+run_noext thread
+check_eq "无扩展: thread 退出码 1" 1 "$LAST_RC"
+check_contains "无扩展: thread 提示安装模块" "未安装线程调度扩展（Fnn 线程模块）" "$OUT"
+check_contains "无扩展: thread 提示安装命令" "sched ext install <Fnn-ext-thread-v1.0.0.zip>" "$OUT"
+run_noext compile status
+check_eq "无扩展: compile 退出码 1" 1 "$LAST_RC"
+run_noext mem
+check_eq "无扩展: mem 退出码 1" 1 "$LAST_RC"
+check_contains "无扩展: mem 提示安装内存模块" "未安装（vm 参数微调由 Fnn 内存优化模块提供）" "$OUT"
+check_contains "无扩展: mem 仍显示总容量" "总容量 : " "$OUT"
+check_contains "无扩展: mem 仍显示颗粒" "颗粒   : " "$OUT"
+run_noext status
+check_eq "无扩展: status 正常" 0 "$LAST_RC"
+check_contains "无扩展: status 显示扩展未安装" "扩展: 未安装" "$OUT"
+run_noext detect
+check_contains "无扩展: detect 线程扩展未安装" "线程扩展: 未安装" "$OUT"
+run version
+check_contains "核心版本 2.0.0" "Fnn 2.0.0" "$OUT"
+
+# 18b 扩展自描述 / 列表 / 校验
+run ext api --json
+check_eq "ext api --json 退出码" 0 "$LAST_RC"
+if command -v python3 >/dev/null 2>&1; then
+  _api_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["api"]==1 and d["core"]=="2.0.0" and "ext_apply" in d["required_functions"] and "ext_restore" in d["required_functions"] and "ext_interval" in d["optional_functions"]; print("ok")' 2>/dev/null)
+  check_eq "ext api --json 字段正确" ok "$_api_ok"
+fi
+check_contains "ext api --json 列出 kind thread" '"kinds":["thread","mem"]' "$OUT"
+run ext list
+check_eq "ext list 退出码" 0 "$LAST_RC"
+check_contains "ext list 显示 core 2.0.0 / EXT_API=1" "核心 2.0.0 · 接口 EXT_API=1" "$OUT"
+check_contains "ext list 列出 thread" "thread  " "$OUT"
+check_contains "ext list 列出 mem" "mem  " "$OUT"
+check_contains "ext list 标记兼容" "[兼容]" "$OUT"
+run ext check "$ROOT/ext/thread"
+check_eq "ext check thread 目录通过" 0 "$LAST_RC"
+run ext check "$ROOT/ext/mem"
+check_eq "ext check mem 目录通过" 0 "$LAST_RC"
+
+# 18c 校验拒绝：缺文件 / 缺函数 / 接口不兼容 / 核心版本不足 / kind / id / 语法 / 路径穿越打包
+_bp="$TMP/badpkg"
+_reset_bp() { rm -rf "$_bp"; cp -a "$ROOT/ext/thread" "$_bp"; }
+_reset_bp; rm -f "$_bp/ext.sh"
+run ext check "$_bp"
+check_eq "ext check 缺 ext.sh 拒绝" 1 "$LAST_RC"
+check_contains "ext check 缺 ext.sh 提示" "缺少 ext.sh" "$OUT"
+_reset_bp; sed -i 's/^ext_restore()/ext_restore_x()/' "$_bp/ext.sh"
+run ext check "$_bp"
+check_eq "ext check 缺必需函数拒绝" 1 "$LAST_RC"
+check_contains "ext check 缺必需函数提示" "缺少必需函数 ext_restore()" "$OUT"
+_reset_bp; sed -i 's/^EXT_API=.*/EXT_API=2/' "$_bp/ext.conf"
+run ext check "$_bp"
+check_eq "ext check EXT_API=2 拒绝" 1 "$LAST_RC"
+check_contains "ext check EXT_API 不兼容提示" "接口版本不兼容" "$OUT"
+_reset_bp; sed -i 's/^EXT_MIN_CORE=.*/EXT_MIN_CORE=9.0.0/' "$_bp/ext.conf"
+run ext check "$_bp"
+check_eq "ext check 核心版本不足拒绝" 1 "$LAST_RC"
+check_contains "ext check 核心版本不足提示" "需要核心版本 ≥ 9.0.0" "$OUT"
+_reset_bp; sed -i 's/^EXT_KIND=.*/EXT_KIND=foo/' "$_bp/ext.conf"
+run ext check "$_bp"
+check_eq "ext check 未知 kind 拒绝" 1 "$LAST_RC"
+check_contains "ext check 未知 kind 提示" "EXT_KIND 必须是 thread 或 mem" "$OUT"
+_reset_bp; sed -i 's/^EXT_ID=.*/EXT_ID=..\/evil/' "$_bp/ext.conf"
+run ext check "$_bp"
+check_eq "ext check 非法 id 拒绝" 1 "$LAST_RC"
+check_contains "ext check 非法 id 提示" "EXT_ID 非法" "$OUT"
+_reset_bp; printf '\nif then\n' >> "$_bp/ext.sh"
+run ext check "$_bp"
+check_eq "ext check 语法错误拒绝" 1 "$LAST_RC"
+check_contains "ext check 语法错误提示" "ext.sh 语法错误" "$OUT"
+if command -v python3 >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+  _bz="$TMP/bad-ext.zip"
+  python3 - "$_bz" <<'PYZ'
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1], "w")
+z.writestr("../evil.txt", "x")
+z.writestr("ext.conf", "EXT_ID=bad\nEXT_NAME=bad\nEXT_KIND=mem\nEXT_API=1\nEXT_VERSION=1.0.0\nEXT_MIN_CORE=2.0.0\n")
+z.close()
+PYZ
+  run ext check "$_bz"
+  check_eq "ext check 路径穿越 zip 拒绝" 1 "$LAST_RC"
+  check_contains "ext check 路径穿越提示" "扩展包包含非法路径" "$OUT"
+  # 合法 zip（由仓库 ext/thread 现场打包）可通过校验
+  _gz="$TMP/good-ext.zip"
+  python3 - "$ROOT/ext/thread" "$_gz" <<'PYZ'
+import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+z = zipfile.ZipFile(dst, "w")
+for root, dirs, files in os.walk(src):
+    for f in files:
+        full = os.path.join(root, f)
+        z.write(full, os.path.relpath(full, src))
+z.close()
+PYZ
+  run ext check "$_gz"
+  check_eq "ext check 合法 zip 通过" 0 "$LAST_RC"
+fi
+
+# 18d 安装 / 升级 / 卸载 / 内存扩展应用（隔离 home 与扩展根目录）
+_up_home="$TMP/ext-up-home"; _up_root="$TMP/ext-up-root"
+mkdir -p "$_up_home" "$_up_root"
+run_up() { OUT=$(SCHED_HOME="$_up_home" SCHED_EXT_DIR="$_up_root" sh "$SCHED" "$@" 2>&1); LAST_RC=$?; }
+run_up mode normal
+check_eq "ext 生命周期: 初始 mode 成功" 0 "$LAST_RC"
+run_up ext install "$ROOT/ext/thread"
+check_eq "ext install thread 退出码" 0 "$LAST_RC"
+check_eq "ext install 后代码目录存在" 1 "$([ -f "$_up_root/thread/ext.sh" ] && echo 1 || echo 0)"
+check_contains "ext install 写入 installed 清单" "thread|1.0.0|1|thread|" "$(cat "$_up_home/state/ext/installed" 2>/dev/null)"
+run_up json
+check_contains "ext install 后 json thread 非空" '"thread":{' "$OUT"
+check_contains "ext install 后 json mem 仍 null" '"mem":null' "$OUT"
+check_contains "ext install 后 json extensions 含 thread" '"id":"thread"' "$OUT"
+if command -v python3 >/dev/null 2>&1; then
+  _ei_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); e=d["extensions"]; assert len(e)==1 and e[0]["id"]=="thread" and e[0]["kind"]=="thread" and e[0]["version"]=="1.0.0" and e[0]["compatible"] is True and e[0]["installed"] is True and d["thread"] is not None, e; print("ok")' 2>/dev/null)
+  check_eq "ext install 后 json extensions 字段正确" ok "$_ei_ok"
+fi
+# 升级：同 id 新版本替换并更新清单
+_upkg="$TMP/ext-thread-101"
+rm -rf "$_upkg"; cp -a "$ROOT/ext/thread" "$_upkg"
+sed -i 's/^EXT_VERSION=.*/EXT_VERSION=1.0.1/' "$_upkg/ext.conf"
+run_up ext install "$_upkg"
+check_eq "ext 升级 1.0.1 退出码" 0 "$LAST_RC"
+check_contains "ext 升级后 installed 记录 1.0.1" "thread|1.0.1|1|thread|" "$(cat "$_up_home/state/ext/installed" 2>/dev/null)"
+run_up ext list
+check_contains "ext list 显示升级后的 v1.0.1" "v1.0.1" "$OUT"
+# 卸载：先 restore，再删文件、清清单，JSON 回到 null
+run_up ext remove thread
+check_eq "ext remove thread 退出码" 0 "$LAST_RC"
+check_eq "ext remove 删除代码目录" 0 "$([ -d "$_up_root/thread" ] && echo 1 || echo 0)"
+check_eq "ext remove 清理 installed" 0 "$(grep -c '^thread|' "$_up_home/state/ext/installed" 2>/dev/null || true)"
+run_up json
+check_contains "ext remove 后 json thread 回 null" '"thread":null' "$OUT"
+check_contains "ext remove 后 json extensions 空" '"extensions":[]' "$OUT"
+# 安装内存扩展后切模式应用 vm 参数；normal 恢复默认
+run_up ext install "$ROOT/ext/mem"
+check_eq "ext install mem 退出码" 0 "$LAST_RC"
+run_up mode gaming
+check_eq "ext mem 安装后 gaming swappiness=60" 60 "$(cat "$TMP/proc/sys/vm/swappiness")"
+run_up mode normal
+check_eq "ext mem 安装后 normal swappiness 回默认 100" 100 "$(cat "$TMP/proc/sys/vm/swappiness")"
+run_up restore
+check_eq "ext restore 在隔离 home 中退出码" 0 "$LAST_RC"
+
+# 18e 旧版状态迁移（v1.2.2 → v2.0：state/thread_*、state/cpuset_baseline、conf/threads.conf、基线 vm 行）
+_mh="$TMP/mig-home"; _mx="$TMP/mig-ext"
+mkdir -p "$_mh/state" "$_mh/conf" "$_mx"
+cp -a "$ROOT/ext/." "$_mx/"
+printf '1' > "$_mh/state/thread_engine"
+printf 'com.mig{Mystery}=7\ncom.mig=little\n' > "$_mh/conf/threads.conf"
+printf 'vm|%s|100\n' "$TMP/proc/sys/vm/swappiness" > "$_mh/state/baseline.txt"
+run_mig() { OUT=$(SCHED_HOME="$_mh" SCHED_EXT_DIR="$_mx" sh "$SCHED" "$@" 2>&1); LAST_RC=$?; }
+run_mig mode gaming
+check_eq "迁移: gaming 退出码" 0 "$LAST_RC"
+check_eq "迁移: 旧 thread_engine 移入扩展目录" "1" "$(cat "$_mh/state/ext/thread/thread_engine" 2>/dev/null)"
+check_eq "迁移: 旧 state/thread_engine 删除" 0 "$([ -f "$_mh/state/thread_engine" ] && echo 1 || echo 0)"
+check_eq "迁移: threads.conf 复制到 conf/ext/thread" 1 "$(grep -c '^com.mig=' "$_mh/conf/ext/thread/threads.conf" 2>/dev/null || true)"
+check_eq "迁移: 内存基线从旧 baseline.txt 的 vm 行迁移" "100" "$(grep swappiness "$_mh/state/ext/mem/vm_baseline" 2>/dev/null | sed 's/.*|//')"
+run_mig mode normal
+
+# 18f 第三方扩展模板：ext new → check → install → 自动并入 JSON
+_demo="$TMP/demoext"
+run ext new demoext "$_demo"
+check_eq "ext new 退出码" 0 "$LAST_RC"
+check_eq "ext new 生成 ext.conf" 1 "$([ -f "$_demo/ext.conf" ] && echo 1 || echo 0)"
+check_eq "ext new 生成 ext.sh" 1 "$([ -f "$_demo/ext.sh" ] && echo 1 || echo 0)"
+check_contains "ext new 写入指定 id" "EXT_ID=demoext" "$(cat "$_demo/ext.conf" 2>/dev/null)"
+run ext check "$_demo"
+check_eq "ext new 模板 check 通过" 0 "$LAST_RC"
+_dh="$TMP/demo-home"; _dx="$TMP/demo-root"
+mkdir -p "$_dh" "$_dx"
+OUT=$(SCHED_HOME="$_dh" SCHED_EXT_DIR="$_dx" sh "$SCHED" ext install "$_demo" 2>&1); LAST_RC=$?
+check_eq "ext 模板安装退出码" 0 "$LAST_RC"
+OUT=$(SCHED_HOME="$_dh" SCHED_EXT_DIR="$_dx" sh "$SCHED" json 2>&1)
+check_contains "ext 模板安装后 json extensions 含 demoext" '"id":"demoext"' "$OUT"
+check_eq "ext 模板目录无 module.prop" 0 "$([ -f "$_dx/demoext/module.prop" ] && echo 1 || echo 0)"
+
+# 18g v2.0 核心/扩展分离静态检查
+check_eq "核心已移除 lib/threads.sh" 0 "$([ -f "$ROOT/lib/threads.sh" ] && echo 1 || echo 0)"
+check_eq "核心已移除 lib/cpuset.sh" 0 "$([ -f "$ROOT/lib/cpuset.sh" ] && echo 1 || echo 0)"
+check_eq "核心已移除 profiles/threads.conf" 0 "$([ -f "$ROOT/profiles/threads.conf" ] && echo 1 || echo 0)"
+check_eq "核心 lib/ext.sh 存在" 1 "$([ -f "$ROOT/lib/ext.sh" ] && echo 1 || echo 0)"
+check_eq "线程扩展 ext.sh 存在" 1 "$([ -f "$ROOT/ext/thread/ext.sh" ] && echo 1 || echo 0)"
+check_eq "内存扩展 ext.sh 存在" 1 "$([ -f "$ROOT/ext/mem/ext.sh" ] && echo 1 || echo 0)"
+check_eq "线程扩展目录不含 module.prop" 0 "$([ -f "$ROOT/ext/thread/module.prop" ] && echo 1 || echo 0)"
+check_eq "内存扩展目录不含 module.prop" 0 "$([ -f "$ROOT/ext/mem/module.prop" ] && echo 1 || echo 0)"
+check_contains "build-ext 打包剔除 module.prop" "module.prop" "$(cat "$ROOT/tools/build-ext.sh")"
+check_contains "sched 路由 ext 子命令" 'ext)     cmd_ext' "$(cat "$ROOT/sched")"
+check_contains "sched thread 走扩展转发" 'thread)  ext_dispatch_cmd thread thread' "$(cat "$ROOT/sched")"
+check_contains "sched compile 走扩展转发" 'compile) ext_dispatch_cmd thread compile' "$(cat "$ROOT/sched")"
+check_contains "web.awk 输出 ext_api/extensions" '\"ext_api\":' "$(cat "$ROOT/lib/web.awk")"
+check_contains "web.awk 无扩展输出 thread:null" '\"thread\":null' "$(cat "$ROOT/lib/web.awk")"
+check_contains "web.awk 无扩展输出 mem:null" '\"mem\":null' "$(cat "$ROOT/lib/web.awk")"
+check_contains "web.sh 导出扩展元数据" 'PS_EXT_META' "$(cat "$ROOT/lib/web.sh")"
+check_contains "ext/thread 线程迁移函数" 'thread_migrate_legacy()' "$(cat "$ROOT/ext/thread/ext.sh")"
+check_contains "ext/mem 基线迁移函数" 'mem_baseline_init()' "$(cat "$ROOT/ext/mem/ext.sh")"
+check_contains "文档 docs/ext-api.md 存在" "EXT_API" "$(cat "$ROOT/docs/ext-api.md" 2>/dev/null)"
+check_contains "文档 docs/ext-api.en.md 存在" "EXT_API" "$(cat "$ROOT/docs/ext-api.en.md" 2>/dev/null)"
+check_contains "README 链接扩展接口文档" "docs/ext-api.md" "$(cat "$ROOT/README.md")"
+check_contains "README_EN 链接扩展接口文档" "docs/ext-api.en.md" "$(cat "$ROOT/README_EN.md")"
+check_contains "README v2.0 说明扩展安装" "sched ext install" "$(cat "$ROOT/README.md")"
+check_contains "README_EN v2.0 说明扩展安装" "sched ext install" "$(cat "$ROOT/README_EN.md")"
+check_contains "WebUI 线程缺失提示" 'id="thread-missing"' "$_web"
+check_contains "WebUI 内存缺失提示" 'id="mem-missing"' "$_web"
+check_contains "WebUI 处理 thread 为 null" '!DATA.thread' "$_web"
+check_contains "module.prop 描述含扩展接口" 'EXT_API=1' "$_prop"
+check_contains "module.prop 描述含线程模块 1.0" 'Fnn 线程模块 1.0' "$_prop"
+check_contains "module.prop 描述含内存优化模块 1.0" 'Fnn 内存优化模块 1.0' "$_prop"
+check_contains "customize 安装提示线程模块" 'sched ext install' "$(cat "$ROOT/magisk/customize.sh")"
+
+# ---- 19. v2.0 纯扩展包（build-ext 产物 / 核心内添加 / WebUI 扩展模块卡片） ----
+if command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+  _zbuild_ok=0
+  sh "$ROOT/tools/build-ext.sh" thread >"$TMP/build-ext.log" 2>&1 || { _zbuild_ok=1; cat "$TMP/build-ext.log"; }
+  check_eq "build-ext thread 成功" 0 "$_zbuild_ok"
+  sh "$ROOT/tools/build-ext.sh" mem >"$TMP/build-ext.log" 2>&1 || { _zbuild_ok=1; cat "$TMP/build-ext.log"; }
+  check_eq "build-ext mem 成功" 0 "$_zbuild_ok"
+  _zt="$ROOT/dist/Fnn-ext-thread-v1.0.0.zip"
+  _zm="$ROOT/dist/Fnn-ext-mem-v1.0.0.zip"
+  _ztl=$(unzip -Z1 "$_zt" 2>/dev/null)
+  _zml=$(unzip -Z1 "$_zm" 2>/dev/null)
+
+  # 19a 线程包：只有线程本体，无模块外壳/无内存逻辑
+  check_contains "线程扩展 zip 根含 ext.conf" "ext.conf" "$_ztl"
+  check_contains "线程扩展 zip 根含 ext.sh" "ext.sh" "$_ztl"
+  check_contains "线程扩展 zip 含线程配置" "profiles/gaming.conf" "$_ztl"
+  check_contains "线程扩展 zip 含线程规则" "profiles/threads.conf" "$_ztl"
+  check_contains "线程扩展 zip 含 threads.sh" "lib/threads.sh" "$_ztl"
+  check_contains "线程扩展 zip 含 cpuset.sh" "lib/cpuset.sh" "$_ztl"
+  check_eq "线程扩展 zip 不含 module.prop" 0 "$(printf '%s\n' "$_ztl" | grep -c '^module\.prop$' || true)"
+  check_eq "线程扩展 zip 不含 standalone.sh" 0 "$(printf '%s\n' "$_ztl" | grep -c 'standalone\.sh$' || true)"
+  check_eq "线程扩展 zip 不含 webroot" 0 "$(printf '%s\n' "$_ztl" | grep -c '^webroot/' || true)"
+  check_eq "线程扩展 zip 不含 payload 目录" 0 "$(printf '%s\n' "$_ztl" | grep -c '^payload/' || true)"
+  check_contains "线程 ext.conf 的 kind" "EXT_KIND=thread" "$(unzip -p "$_zt" ext.conf 2>/dev/null)"
+  _zth=$(unzip -p "$_zt" profiles/gaming.conf 2>/dev/null)
+  check_not_contains "线程包 gaming 配置不含 vm 调优" "VM_SWAPPINESS" "$_zth"
+  check_not_contains "线程包 gaming 配置不含 swappiness" "swappiness" "$_zth"
+
+  # 19b 内存包：只有内存本体，无线程逻辑/无模块外壳
+  check_contains "内存扩展 zip 根含 ext.conf" "ext.conf" "$_zml"
+  check_contains "内存扩展 zip 根含 ext.sh" "ext.sh" "$_zml"
+  check_contains "内存扩展 zip 含 gaming profile" "profiles/gaming.conf" "$_zml"
+  check_contains "内存扩展 zip 含 benchmark profile" "profiles/benchmark.conf" "$_zml"
+  check_eq "内存扩展 zip 不含 module.prop" 0 "$(printf '%s\n' "$_zml" | grep -c '^module\.prop$' || true)"
+  check_eq "内存扩展 zip 不含 standalone.sh" 0 "$(printf '%s\n' "$_zml" | grep -c 'standalone\.sh$' || true)"
+  check_eq "内存扩展 zip 不含 webroot" 0 "$(printf '%s\n' "$_zml" | grep -c '^webroot/' || true)"
+  check_eq "内存扩展 zip 不含 payload 目录" 0 "$(printf '%s\n' "$_zml" | grep -c '^payload/' || true)"
+  check_eq "内存扩展 zip 不含 lib/threads.sh" 0 "$(printf '%s\n' "$_zml" | grep -c 'threads\.sh$' || true)"
+  check_contains "内存 ext.conf 的 kind" "EXT_KIND=mem" "$(unzip -p "$_zm" ext.conf 2>/dev/null)"
+  _zmg=$(unzip -p "$_zm" profiles/gaming.conf 2>/dev/null)
+  check_not_contains "内存包 gaming 配置不含线程参数" "THREAD_ENABLED" "$_zmg"
+  check_contains "内存包 gaming 配置含 swappiness" "VM_SWAPPINESS=60" "$_zmg"
+
+  # 19c 纯扩展包可直接被 sched ext check/install 使用
+  run ext check "$_zt"
+  check_eq "ext check 线程扩展 zip 通过" 0 "$LAST_RC"
+  run ext check "$_zm"
+  check_eq "ext check 内存扩展 zip 通过" 0 "$LAST_RC"
+  _zh="$TMP/zipinst-home"; _zx="$TMP/zipinst-ext"
+  mkdir -p "$_zh" "$_zx"
+  OUT=$(SCHED_HOME="$_zh" SCHED_EXT_DIR="$_zx" sh "$SCHED" ext install "$_zt" 2>&1); LAST_RC=$?
+  check_eq "ext install 线程扩展 zip 退出码" 0 "$LAST_RC"
+  check_eq "线程扩展安装到 ext/thread" 1 "$([ -f "$_zx/thread/ext.sh" ] && echo 1 || echo 0)"
+  OUT=$(SCHED_HOME="$_zh" SCHED_EXT_DIR="$_zx" sh "$SCHED" ext install "$_zm" 2>&1); LAST_RC=$?
+  check_eq "ext install 内存扩展 zip 退出码" 0 "$LAST_RC"
+  check_eq "内存扩展安装到 ext/mem" 1 "$([ -f "$_zx/mem/ext.sh" ] && echo 1 || echo 0)"
+  check_eq "扩展安装后不出现独立模块文件" 0 "$([ -f "$_zx/mem/module.prop" ] && echo 1 || echo 0)"
+  check_contains "installed 清单含线程" "thread|1.0.0|1|thread|" "$(cat "$_zh/state/ext/installed" 2>/dev/null)"
+  check_contains "installed 清单含内存" "mem|1.0.0|1|mem|" "$(cat "$_zh/state/ext/installed" 2>/dev/null)"
+  OUT=$(SCHED_HOME="$_zh" SCHED_EXT_DIR="$_zx" SCHED_SYS_ROOT="$TMP/sys" SCHED_PROC_ROOT="$TMP/proc" THREAD_TEST_SAMPLE="none=0,0" sh "$SCHED" json 2>&1)
+  check_contains "安装后 json extensions 含 thread" '"id":"thread"' "$OUT"
+  check_contains "安装后 json extensions 含 mem" '"id":"mem"' "$OUT"
+  check_contains "安装后 json thread 非 null" '"thread":{' "$OUT"
+  check_contains "安装后 json mem 非 null" '"mem":{' "$OUT"
+
+  # 19d 核心 WebUI：扩展模块卡片（填入 zip 路径添加 / 列表 / 移除）
+  _web=$(cat "$ROOT/magisk/webroot/index.html")
+  check_contains "WebUI 扩展模块卡片" 'id="ext-card"' "$_web"
+  check_contains "WebUI 扩展路径输入框" 'id="ext-path"' "$_web"
+  check_contains "WebUI 添加扩展按钮" 'id="ext-install"' "$_web"
+  check_contains "WebUI 已装扩展列表容器" 'id="ext-list"' "$_web"
+  check_contains "WebUI 调用 ext install" "ext install ' + shq(path)" "$_web"
+  check_contains "WebUI 调用 ext remove" "ext remove ' + shq(id)" "$_web"
+  check_contains "WebUI 渲染已装扩展" "function renderExts()" "$_web"
+  check_contains "WebUI 支持输入 thread 映射默认路径" "Fnn-ext-thread-v1.0.0.zip" "$_web"
+  check_contains "WebUI 支持输入 mem 映射默认路径" "Fnn-ext-mem-v1.0.0.zip" "$_web"
+  check_contains "WebUI 线程缺失提示指向扩展模块卡片" "扩展模块" "$_web"
+  check_contains "WebUI 内存缺失提示指向扩展模块卡片" "扩展模块" "$_web"
+  check_contains "WebUI 卡片标题扩展模块" 'data-en="Extension modules"' "$_web"
+
+  # 19d2 UI 调整：显示并入调度，新增第 4 个「我的」页签
+  check_not_contains "WebUI 显示页已并入调度" 'id="page-display"' "$_web"
+  check_not_contains "WebUI 底部无显示页签" 'data-tab="display"' "$_web"
+  check_eq "WebUI 底部为四个页签" 4 "$(grep -c 'class="tab[ "]' "$ROOT/magisk/webroot/index.html")"
+  check_contains "WebUI 我的页签" 'data-tab="mine"' "$_web"
+  check_contains "WebUI 我的页容器" 'id="page-mine"' "$_web"
+  check_contains "WebUI 调度页渲染显示层" 'renderPerf(); renderDisplay(); renderExts();' "$_web"
+  check_contains "WebUI 调度页含刷新率卡片" 'id="ref-chips"' "$_web"
+  check_contains "WebUI 调度页含触控卡片" 'id="touch-chips"' "$_web"
+  check_contains "WebUI 我的页项目卡片" 'id="mine-project"' "$_web"
+  check_contains "WebUI 我的页写作者名" 'hao553 ·' "$_web"
+  check_contains "WebUI 我的页点击进入项目文案" '点击即进入我的项目' "$_web"
+  check_contains "WebUI 我的页项目链接" 'https://github.com/hao553/Fnn' "$_web"
+  check_contains "WebUI 我的页项目卡可点" "mineCard.addEventListener('click'" "$_web"
+  check_contains "WebUI 我的页渲染" 'function renderMine()' "$_web"
+  check_contains "WebUI 我的页含语言选项" 'id="lang-chips"' "$_web"
+  check_contains "WebUI 我的页含检查更新" 'id="upd-check"' "$_web"
+  check_contains "WebUI 我的页含测试与反馈" 'Testing &amp; feedback' "$_web"
+  check_contains "WebUI 我的页顺序：项目在语言前" 'mine-project' "$_web"
+
+  # 19e 静态检查：提示文案与文档同步为纯扩展包
+  check_contains "核心 customize 提示 WebUI 扩展模块卡片" "扩展模块" "$(cat "$ROOT/magisk/customize.sh")"
+  check_contains "核心 customize 提示终端安装" "sched ext install" "$(cat "$ROOT/magisk/customize.sh")"
+  check_not_contains "核心 customize 不再提独立模块" "独立模块" "$(cat "$ROOT/magisk/customize.sh")"
+  check_contains "sched usage 提示 WebUI 扩展模块卡片" "扩展模块" "$(cat "$ROOT/sched")"
+  check_not_contains "module.prop 不再提独立模块" "独立模块" "$(cat "$ROOT/magisk/module.prop")"
+  check_not_contains "module.prop 不再提自动并入" "自动并入" "$(cat "$ROOT/magisk/module.prop")"
+  check_contains "build-ext 生成纯扩展包" "纯扩展" "$(cat "$ROOT/tools/build-ext.sh")"
+  check_not_contains "build-ext 不再生成 module.prop 外壳" "author=hao553" "$(cat "$ROOT/tools/build-ext.sh")"
+  check_contains "docs 描述核心 WebUI 添加扩展" "扩展模块" "$(cat "$ROOT/docs/ext-api.md")"
+  check_contains "README 说明 WebUI 内添加扩展" "扩展模块" "$(cat "$ROOT/README.md")"
+  check_contains "README_EN 说明 WebUI 内添加扩展" "Extension modules" "$(cat "$ROOT/README_EN.md")"
+  check_eq "独立模块模板目录已删除" 0 "$([ -d "$ROOT/tools/ext-module" ] && echo 1 || echo 0)"
+fi
 
 echo
 echo "==== 测试结果: PASS=$PASS FAIL=$FAIL ===="

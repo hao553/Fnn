@@ -6,14 +6,14 @@
 
 > **模块 id 仍为 `perf-sched`**（数据目录 `/data/adb/perf-sched`、模块目录 `/data/adb/modules/perf-sched`），旧版 `perf-sched` 可直接覆盖升级，无需卸载；`Fnn` 是 1.0 起的正式名称。
 
-一个用纯 `sh` 写的调度模块：**四个模式**（普通 / 省电 / 游戏 / 跑分）+ **屏幕刷新率与触控采样率调整**（各带独立开关）+ **轻量内存 vm 调度** + **应用独立模式管理（可按应用设「不接管线程」）** + **游戏模式线程亲和性（cpuset 分组 + 两级分级：小核簇 vs 共享大核池 / 关键线程即时共享 / 未知 2s 观察 / 短窗尖峰补漏 / Unity 引擎特征，兼容按线程名固定规则；实验性，默认关闭）** + **模块内置 WebUI 控制面板**。
-CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写入设备节点，不检测、不委托、也不修改 fas-rs / Uperf / Scene 等外部管理器。
+一个用纯 `sh` 写的调度模块（**v2.0 核心 + 扩展架构**）：**核心**提供四个模式（普通 / 省电 / 游戏 / 跑分）+ 屏幕刷新率与触控采样率调整（各带独立开关）+ 应用独立模式管理 + 守护进程 + 内置 WebUI + 开放扩展接口（`EXT_API=1`）；**线程调度**（cpuset 分组 + 两级分级：小核簇 vs 共享大核池 / 关键线程即时共享 / 未知 2s 观察 / 短窗尖峰补漏 / Unity 引擎特征 / 自动识别着色器编译窗口，兼容按线程名固定规则；实验性，默认关闭）与**轻量内存 vm 优化**拆为两个可单独安装的扩展包：**Fnn 线程模块 1.0**（`thread`）与 **Fnn 内存优化模块 1.0**（`mem`）。扩展为**纯扩展包**（不作为独立模块刷入、不占模块列表）：在 Fnn WebUI 的「扩展模块」卡片填入扩展 zip 完整路径并点「添加扩展」，或用 `sched ext install` 安装到核心内，随后由核心统一管理。
+核心的 CPU / GPU / 显示 / 触控全部由**内置调度**直接写入设备节点，不检测、不委托、也不修改 fas-rs / Uperf / Scene 等外部管理器。
 > **适配范围**：已真机验证 **骁龙 4 Gen 1（SM4375，俗称 4g1）**。骁龙 4 系 **410 及以上**已全部覆盖——数字型号 **410 / 412（MSM8916）**、**415（MSM8929）**、**425（MSM8917）**、**427（MSM8920）**、**429（SDM429）**、**430（MSM8937）**、**435（MSM8940）**、**439（SDM439）**、**450（SDM450）**、**460（SM4250）**、**480（SM4350）**、**480+（SM4350-AC）**，Gen 型号 **4 Gen 1（SM4375，已真机验证）**、**4 Gen 2（SM4450）**、**4s Gen 2（SM4635）**、**4 Gen 4（SM4450-AF）**、**4 Gen 5（SM4850）**。骁龙 **6 系全部带 Gen 型号**也已覆盖——**6 Gen 1（SM6450）**、**6 Gen 3（SM6475）**、**6 Gen 4（SM6650，1+3+4 三集群）**、**6 Gen 5（SM6850）**、**6s 4G Gen 1（SM6115-AC）**、**6s 4G Gen 2（SM6225-AF）**、**6s Gen 3（SM6375）**、**6s Gen 4（SM6435-AA）**。除 4 Gen 1 外均为按公开规格预填（**尚未真机验证**，具体表现未知，属于先行适配，首次使用请先跑 `sched detect` 并自行评估风险）；高通未正式发布过 4 Gen 3，6 系也没有 6 Gen 2，6s Gen 1 / Gen 2 仅有 4G 版本（SM6115-AC / SM6225-AF）。其他骁龙 4 系 / 6 系机型尚未适配，刷入前请先确认自己的 SoC，不要直接用于不认识的机型。
 > 老平台（410 / 412 / 425 / 427 / 429 等单集群无独立大核的 SoC）会自动跳过 cpuset 分组与线程调度；没有 devfreq 的老 kgsl GPU 会自动改用 `min_gpuclk` / `max_gpuclk` 兜底；6 Gen 4（1+3+4）的中间集群与最高集群都按大核处理（CPU 调频、cpuset 与线程大核列表均包含中间 3×A720）。
 
 项目长期面向**骁龙 4 系 / 6 系（Adreno GPU + kgsl 驱动）**，首个适配并真机验证的是**骁龙 4 Gen 1（SM4375）**，现已预置骁龙 4 系 410 及以上全部型号与骁龙 6 系全部带 Gen 型号的平台描述（除 4 Gen 1 外未真机验证）；平台描述独立成文件，后续加新 SoC 只需要复制一个文件。
 
-> 当前版本 **v1.2.2**（正式版，更名为 Fnn）。逻辑已在模拟 sysfs 上跑通 **820 项断言**（`tests/run-tests.sh`）；页面在 v1.0.x 做过端到端交互验证，v1.1.0 的版本更新检查与 v1.2.0 的管理器内中英双语（含中文 / 英文 / 跟随系统非中文语言默认英文）已用无头浏览器验证；v1.2.1 的线程调度开关（默认关）、按应用「不接管线程」与 v1.2.2 的两级分级 / 观察 / 短窗尖峰 / GPU 490MHz / 手动编译窗口与 JSON 字段做了静态断言与 JSON 解析检查（尚未重新跑完整 E2E），
+> 当前版本 **v2.0.0**（核心 + 扩展模块）。逻辑已在模拟 sysfs 上跑通 **1072 项断言**（`tests/run-tests.sh`）；页面在 v1.0.x 做过端到端交互验证，v1.1.0 的版本更新检查与 v1.2.0 的管理器内中英双语（含中文 / 英文 / 跟随系统非中文语言默认英文）已用无头浏览器验证；v1.2.1 的线程调度开关（默认关）、按应用「不接管线程」、v1.2.2 的两级分级 / 观察 / 短窗尖峰 / GPU 490MHz / 编译窗口（v2.0 起自动识别着色器编译）与 v2.0 的核心/扩展架构、扩展安装卸载校验 / 隔离调用 / 降级 / JSON 字段做了静态断言与 JSON 解析检查（尚未重新跑完整 E2E），
 > 还没有在真机上验证过——第一次上真机请先看「排障」一节。
 
 **适配 / 测试机型：红米 Note 12 5G（Redmi Note 12 5G）**
@@ -56,6 +56,24 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 - **线程自动选核已落地（v1.1.0）**；**下一阶段重点是屏幕专项：刷新率与触控采样率**（切换稳定性、实际生效率、更多机型节点适配）；类 fas-rs 的按负载 / 帧率动态调频仍在构思，未动工。
 - 骁龙 4 系 410 及以上已全部覆盖（目前仅 4 Gen 1 真机验证）；等待新增平台的真机反馈，并通过 `sched detect` 核对触控节点与频点表；GPU 频点、cpuset 核数与内存容量会先做自适应，减少逐机型写死。
 
+## v2.0.0 更新摘要
+
+- **核心 / 扩展拆分（形态 A：模块列表只显示 Fnn 一个）**：
+  - 核心只保留 CPU / GPU / 刷新率 / 触控调频、四个模式、应用独立模式、守护进程、WebUI、平台探测与**扩展接口**；`lib/cpuset.sh`、`lib/threads.sh` 与内存 vm 调参从核心移除；
+  - 线程调度与内存优化改为两个**纯扩展包**（不占模块列表）：zip 顶层直接是 `ext.conf` / `ext.sh` / `lib/` / `profiles/`，不含 `module.prop`；在 Fnn WebUI 的「扩展模块」卡片填入扩展 zip 完整路径并点「添加扩展」即可安装（底层调用 `sched ext install <zip>`），也可直接在 root 终端执行该命令；核心把扩展装进 `/data/adb/fnn-ext/<id>/`（可用 `SCHED_EXT_DIR` 重定向），模块列表始终只显示 Fnn 一个；
+  - 两个扩展彼此完全独立：线程包只含线程/cpuset 与线程配置，内存包只含 vm 配置，互不包含对方逻辑；用户配置在 `conf/ext/<id>/`、运行状态在 `state/ext/<id>/`，已装清单在 `state/ext/installed`；卸载 `sched ext remove <id>`（先调用扩展 `ext_restore` 恢复基线再删文件并重新应用当前模式）；校验 `sched ext check <zip|目录>`；查看 `sched ext list|status`；`sched ext api [--json]` 自描述接口；`sched ext new <id> [目录]` 生成第三方扩展骨架；安装/切换模式/守护轮询时核心自动扫描扩展目录并调用扩展钩子；
+  - **Fnn 线程模块 1.0**（`dist/Fnn-ext-thread-v1.0.0.zip`）：`EXT_ID=thread`、`EXT_KIND=thread`、`EXT_VERSION=1.0.0`、`EXT_API=1`、`EXT_MIN_CORE=2.0.0`；行为与 v1.2.2 内置线程策略一致（两级分级、关键线程即时共享大核、未知 2s 观察、500ms 短窗尖峰、LOW 永不升大核、Unity 特征、按应用 nothread、编译窗口（自动识别着色器编译默认开，300s；也可手动）、默认关闭），配置在扩展内 `profiles/gaming.conf` / `profiles/threads.conf`，可用 `conf/ext/thread/*.conf` 覆盖；首次启用自动迁移旧 `state/thread_*`、`state/cpuset_baseline`、`conf/threads.conf`；
+  - **Fnn 内存优化模块 1.0**（`dist/Fnn-ext-mem-v1.0.0.zip`）：`EXT_ID=mem`、`EXT_KIND=mem`、`EXT_VERSION=1.0.0`；四模式轻量 vm 参数与 v1.2.2 一致（gaming 60/15/5/300/2000/120、benchmark 20/10/3/200/1000/150、normal/powersave 恢复系统默认）；首次启用从旧核心基线 `baseline.txt` 的 `vm|路径|值` 行迁移，否则现场抓取 `/proc/sys/vm` 存 `state/ext/mem/vm_baseline`；
+- **扩展框架（`lib/ext.sh`，EXT_API=1）**：
+  - 扩展入口 `ext.conf`（`EXT_ID` / `EXT_NAME` / `EXT_KIND` / `EXT_API` / `EXT_VERSION` / `EXT_MIN_CORE` / `EXT_DESC`）+ `ext.sh`（必需 `ext_apply` / `ext_poll` / `ext_status` / `ext_json` / `ext_cmd` / `ext_restore` / `ext_on_app_change`，可选 `ext_interval` / `ext_detect`）；
+  - **隔离子 shell 调用**：每次钩子调用重新 source 核心只读库并加载扩展，扩展对全局变量 / 工作目录的改动不影响核心，状态只通过 `state/ext/<id>/` 文件共享；
+  - 接口版本与核心版本校验：`EXT_API` 必须为 1、`EXT_MIN_CORE <= 当前核心版本`；不兼容或无扩展时**降级运行**：`sched json` 的 `thread` / `mem` 输出 `null`，`extensions` 列出扩展及原因；`sched thread` / `compile` 报错并给出安装命令；`sched mem` 仅显示容量 / 可用 / zram / 颗粒并提示安装（返回 1）；
+  - **安装校验**：拒绝路径穿越 / 绝对路径 / 非法 id / 未知 kind / 不支持的 API / 核心版本不足 / 缺 `ext.sh` 或 `sh -n` 语法失败 / 缺少必需函数；升级先备份旧扩展并调用旧版 `ext_restore`，新扩展原子替换，失败回滚；重复安装同 id 视为升级；
+  - 钩子接入：`apply_mode` 在核心调频 / 显示 / 触控之后、固化 `guard.spec` 之前调用 `ext_apply_all`；`write_summary` 追加 `ext_status_all`；`restore` 调用 `ext_restore_all`；`daemon.sh` 每轮 `ext_scan` + `ext_poll_all`（每 15 轮强制重写）+ `ext_interval_all` 决定轮询间隔（1~5s，线程启用时 1s，否则 2s）；应用切换发 `enter` / `leave` / `target-change`，`app nothread` 发 `nothread`；
+- **兼容与迁移**：`sched version` 输出 `Fnn 2.0.0`；`sched json` 新增顶层 `"ext_api":1` 与 `"extensions":[...]`，`profiles.*` 合并核心 profile + 扩展 `profiles/<mode>.conf` + 用户 `conf/ext/<id>/<mode>.conf`（后写覆盖前写）；`switches.thread` 读 `state/ext/thread/thread_engine`；核心会自动识别 `SCHED_EXT_DIR` 下已装扩展；WebUI 适配扩展未安装状态（隐藏开关 / 按钮、显示安装提示）；
+- **第三方接入**：新增 `docs/ext-api.md` / `docs/ext-api.en.md` 完整接口规范、`tools/build-ext.sh <id>` 扩展打包脚本与 `tools/ext-template/` 模板；
+- 版本号 **v2.0.0 / versionCode 30**；WebUI 反馈卡片更新为 `Fnn v2.0.0`；回归测试 **1072 项断言**全部通过（含 v1.2.2 全部行为断言迁到扩展目录执行，并新增扩展安装 / 升级 / 卸载 / 校验 / 降级 / 隔离 / JSON null 与 extensions / 迁移旧状态 / 模板与静态检查）。
+
 ## v1.2.2 更新摘要
 
 - **线程策略改为“两级分级”，关键线程不再先审几秒、也不靠均值审核**（仅当前台 top-app；固定规则仍最优先；需内置线程开关开启，默认仍关）：
@@ -65,7 +83,7 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
   - **短时尖峰补漏改为 500ms 短窗峰值 / 唤醒**：`WORK` 与已分类 small 的 `UNKNOWN` 每轮做一次短窗采样（`THREAD_SAMPLE_MS=500`），`peak >= THREAD_SPIKE_PCT`（默认 60%）或窗口唤醒次数 `>= THREAD_SPIKE_WAKE`（默认 20）→ 连续 `THREAD_SPIKE_WINDOWS`（默认 1，单窗即生效）后临时进共享大核；名额 `THREAD_DYN_MAX`（默认 1，Unity 特征游戏自动 2）；冷却 `THREAD_MIGRATE_MIN`（默认 3s，建议 3~5s）；连续 `THREAD_DYN_DOWN_WINDOWS`（默认 2）窗低载且冷却到期才回落；不再使用旧的 3 窗均值路径；已分类 big 的 UNKNOWN 不受回落影响；
   - **游戏模式 GPU 下限 490MHz**：`GPU_MIN_MHZ=490`（显式优先于 70% 百分比；SM4375 落到 490MHz 档，没有精确档的机型自动取不低于 490 的最近档），上限仍 `GPU_MAX_PCT=100`（700MHz，保守不超频）；
   - 新增配置：`THREAD_SAMPLE_MS`、`THREAD_OBSERVE_MS`、`THREAD_OBS_SAMPLE_MS`、`THREAD_OBS_PEAK_PCT`、`THREAD_OBS_AVG_PCT`、`THREAD_SPIKE_WAKE`；`THREAD_SPIKE_WINDOWS` 默认改为 1；`state/thread_obs` 在离桌 / 切目标 / `sched restore` / 线程关闭时清理；
-  - **手动编译窗口（默认关、不自动触发，针对游戏内「编译着色器」慢）**：新增 `sched compile [on [秒]|off|status]` 与 WebUI 线程卡片按钮（开启 / 结束）；窗口内（默认 300s，可配 `THREAD_COMPILE_MAX_MS`）把 top-app 非 `LOW` 线程（`WORK` / 未知 worker）临时放开全核 `[0-7]`，`MAIN` / `RENDER` 仍共享大核池，`LOW` / 后台仍小核 `[4-5]`，`threads.conf` 固定规则仍最优先，窗口内跳过未知观察与短窗采样；连续低载（`<THREAD_COMPILE_EXIT_CORES` 默认 1 核 × `THREAD_COMPILE_EXIT_WINDOWS` 默认 5 轮）或到点自动退出，离开目标 / 切目标 / 关闭线程 / `sched restore` 清理；仅在内置线程调度开启且自动选核模式下可用；状态存 `state/thread_compile`（`目标包|开始|截止|低载计数`），`sched json` 的 `thread.compile` 为对象或 `null`；
+  - **自动识别着色器编译 + 编译窗口（默认 300s，自动识别默认开）**：线程扩展自动检测着色器编译，命中即自动开启编译窗口（来源 `src=auto`，状态 `state/thread_compile` 五字段 `目标包|开始|截止|低载计数|来源`）：① top-app 非 `LOW` 线程名含特征词（默认 `shader compil spirv llvm clang glsl hlsl dxc pipeline pso`，可用 `THREAD_COMPILE_AUTO_HINTS` 覆盖）且本轮占用 ≥ `THREAD_COMPILE_AUTO_HINT_PCT`（默认 25%）；② 或 top-app 中 `WORK` / 未知线程本轮占用 ≥ `THREAD_COMPILE_AUTO_BURST_PCT`（默认 60%）的数量 ≥ `THREAD_COMPILE_AUTO_BURST`（默认 3）且连续 `THREAD_COMPILE_AUTO_SUSTAIN`（默认 2）轮（带 armed：窗口结束或高载持续时不重复触发，须先回落一轮再重新计数）；两次窗口间隔 `THREAD_COMPILE_AUTO_COOLDOWN`（默认 10s）；自动窗口在特征线程仍活跃时不计低载；`THREAD_COMPILE_AUTO=0` 可关闭自动识别；也可 `sched compile on [秒]` 或 WebUI 按钮手动开启；`sched compile off` 关闭窗口并停用当前应用自动识别（切到其他应用后恢复）。窗口内（默认 300s，`THREAD_COMPILE_MAX_MS`）：top-app 非 `LOW` 线程（`WORK` / 未知 worker）放开全核 `[0-7]`，`MAIN` / `RENDER` 共享大核池，`LOW` / 后台小核 `[4-5]`，`threads.conf` 规则最优先；连续低载（`<THREAD_COMPILE_EXIT_CORES` 默认 1 核 × `THREAD_COMPILE_EXIT_WINDOWS` 默认 5 轮）或到点退出，离目标 / 切目标 / 关闭线程 / `sched restore` 清理；`sched json` 的 `thread.compile` 为 `{pkg, until, low, src}` 或 `null`；
   - **平台探测缓存与交互提速（不改策略）**：`detect_platform` 结果缓存到 `state/platform.cache`（`版本|平台文件名`），`mode` 等写操作与守护进程启动时预热；`sched json` 只读读取缓存、不写；`sched detect` 始终绕过缓存按当前硬件重新探测；逐文件匹配改为单次 shell 读取 `PLATFORM_MATCH`（去掉每文件 3 个外部进程）。模拟环境实测 `sched json` 从 ~0.09s 降到 ~0.02s、模式切换从 ~0.28s 降到 ~0.13s；
   - **WebUI 首屏不再等前台识别**：打开页面先显示状态，`dumpsys` 前台识别改为后台执行后再静默刷新一次；清理 3 个旧三级分级时代的死函数（`thread_is_render` / `thread_list_remove` / `thread_alloc_core`）；
   - **修复共用代号 `holi` 导致 SM4375 被误判为 SM4350**：`holi` 从 `sm4350.sh` 的匹配串移到 `sm4375.sh`（与 SM4375 共用该代号的机型在只上报 `holi` 时落到已验证的 SM4375 配置；明确上报 `sm4350` / `snapdragon 480` / `sm4350-ac` 的仍优先命中 480 / 480+ 文件）；
@@ -229,15 +247,16 @@ CPU / GPU / 显示 / 触控 / 内存全部由本模块**内置调度**直接写�
 | 能力 | 说明 |
 |---|---|
 | 四模式 | `normal` 普通（日常均衡）/ `powersave` 省电（低频 + 60Hz）/ `gaming` 游戏（锁高频 + 线程亲和性）/ `benchmark` 跑分（默认 600 秒后自动回退 normal） |
-| 线程亲和性 | 游戏模式下按 cpuset 分组绑定 CPU：`top-app` 跑大核、`ui`/`foreground` 跑 4 个小核、`background`/`system-background`/`restricted` 跑 2 个小核；其他模式恢复基线；`profile` 配置可改（`CPUSET_*`） |
+| 线程亲和性（线程扩展） | 由 **Fnn 线程模块 1.0** 提供：游戏模式下按 cpuset 分组绑定 CPU：`top-app` 跑大核、`ui`/`foreground` 跑 4 个小核、`background`/`system-background`/`restricted` 跑 2 个小核，并按线程名 / 自动选核绑定线程；其他模式恢复基线；扩展内 `profiles/gaming.conf` 或 `conf/ext/thread/gaming.conf` 可改（`CPUSET_*`） |
 | CPU | 按百分比映射到实际可用频点表设置每个集群的 governor / min / max，可调 schedutil 参数；不写死 policy 编号与频点 |
 | GPU | kgsl/devfreq 的 governor / min / max、adrenoboost、force_clk_on 等 |
 | 刷新率 | `max`（最高可用）/ `auto`（系统默认）/ 指定数值（如 60、90、120）；`settings` + `SurfaceFlinger` 双通道写入；`sched refresh off|on` 整层开关 |
 | 触控采样率 | 按平台候选节点表写「游戏模式开关 / 采样率」节点；命中不到就跳过；`sched touch off|on` 整层开关 |
-| 内存（轻量） | 只微调 6 个 `/proc/sys/vm` 参数（swappiness / 脏页阈值与回写周期 / vfs_cache_pressure）；normal 恢复系统默认；不改 zram 容量、不清缓存、不杀后台 |
+| 内存（轻量，内存扩展） | 由 **Fnn 内存优化模块 1.0** 提供：只微调 6 个 `/proc/sys/vm` 参数（swappiness / 脏页阈值与回写周期 / vfs_cache_pressure）；normal 恢复系统默认；不改 zram 容量、不清缓存、不杀后台 |
+| 扩展模块（v2.0） | 线程 / 内存为纯扩展包（`/data/adb/fnn-ext/<id>/`，不占模块列表）：在核心 WebUI「扩展模块」卡片填入 zip 路径点「添加扩展」，或 `sched ext install` 安装；两个包互不包含对方逻辑；`sched ext install|remove|check|list|status|api|new`；不装扩展时核心照常工作并给出添加提示；第三方可按 `EXT_API=1` 编写扩展 |
 | 应用独立模式 | 自动扫描用户层已安装应用（`pm list packages -3`）并读取应用名，页面按「应用名 + 包名」列出；每个应用都有模式（默认普通，可选 普通 / 省电 / 游戏 / 跑分），规则写入 `conf/apps.conf`；进入该 App 自动切模式，离开恢复进入前的模式；内置 `sched app` 增删查、扫描与总开关 |
 | 内置调度 | CPU / GPU 始终由本模块直接写入；不检测外部管理器，不委托，也不改外部模块的配置文件 |
-| 内置 WebUI | `webroot/index.html` 单页控制面板（调度 / 显示 / 应用 / 状态 四个页签），**简体中文 / English 双语**（顶部按钮与状态页语言卡片即时切换，首次跟随系统语言），KernelSU / APatch 模块页直接打开；全部读写走 `sched json` 与现有子命令内联执行，无需额外 App；仅状态页「检查更新」会直连 GitHub 公开接口（可不用） |
+| 内置 WebUI | `webroot/index.html` 单页控制面板（调度〔含刷新率/触控显示层〕/ 应用 / 状态 / 我的 四个页签），**简体中文 / English 双语**（顶部按钮与「我的」页语言卡片即时切换，首次跟随系统语言），KernelSU / APatch 模块页直接打开；调度页底部「扩展模块」卡片可填入扩展 zip 路径添加/移除线程、内存扩展；「我的」页含项目链接（hao553 · 点击即进入我的项目）、语言切换、检查更新、测试与反馈；全部读写走 `sched json` 与现有子命令内联执行，无需额外 App；仅「我的」页「检查更新」会直连 GitHub 公开接口（可不用） |
 | 可恢复 | 首次运行前抓基线快照（含 cpuset 原值），`sched restore` 或 Magisk 卸载时全部还原 |
 
 ## 目录结构
@@ -256,9 +275,8 @@ Fnn/
 │   ├── gpu.sh             # GPU（kgsl/devfreq）调频
 │   ├── display.sh         # 刷新率（settings + SurfaceFlinger 1035）+ 显示模式缓存
 │   ├── touch.sh           # 触控采样率节点
-│   ├── mem.sh             # 轻量内存 vm 调度（容量/颗粒/zram 展示 + 6 个 vm 参数）
-│   ├── cpuset.sh          # 线程亲和性（cpuset 分组绑定 CPU + 基线恢复）
-│   ├── threads.sh         # 线程调度（两级分级：关键线程即时共享大核 + 小核分组 + 未知 2s 观察 + 短窗尖峰补漏 + 固定规则兼容）
+│   ├── mem.sh             # 内存基础信息（容量/颗粒/zram 展示）
+│   ├── ext.sh             # 扩展框架：扫描 / 隔离调用 / 安装卸载校验 / sched ext / 接口自描述
 │   ├── app.sh             # 应用独立模式：前台识别、规则匹配、自动切/恢复、sched app
 │   ├── web.sh             # sched json：收集只读状态并交给 web.awk
 │   ├── web.awk            # 单进程计算频点并输出 JSON（避免上百次 fork）
@@ -293,17 +311,24 @@ Fnn/
 ├── profiles/
 │   ├── normal.conf        # 普通模式参数
 │   ├── powersave.conf     # 省电模式参数
-│   ├── gaming.conf        # 游戏模式参数（含 cpuset 与线程调度模式/角色/动态参数）
-│   ├── threads.conf       # 默认固定线程规则（按线程名，自动模式下优先；可被 conf/threads.conf 覆盖）
+│   ├── gaming.conf        # 游戏模式参数（CPU / GPU / 刷新率 / 触控；GPU_MIN_MHZ=490）
 │   └── benchmark.conf     # 跑分模式参数
+├── ext/
+│   ├── thread/            # Fnn 线程模块 1.0（ext.conf / ext.sh / lib/cpuset.sh / lib/threads.sh / lib/thread_json.awk / profiles）
+│   └── mem/               # Fnn 内存优化模块 1.0（ext.conf / ext.sh / profiles）
+├── docs/
+│   ├── ext-api.md         # 扩展接口规范（中文，EXT_API=1）
+│   └── ext-api.en.md      # Extension API specification (English)
 ├── bin/
 │   └── app-labels.jar     # 扫描时批量取应用名（app_process + dex，约 2 KB）
 ├── magisk/                # module.prop / customize.sh / service.sh / uninstall.sh
 │   └── webroot/index.html # 模块内置 WebUI 控制面板（单文件，无外部依赖）
 ├── tools/
-│   ├── build-magisk.sh    # 打 zip
+│   ├── build-magisk.sh    # 打核心 zip（dist/Fnn-v2.0.0.zip）
+│   ├── build-ext.sh       # 打纯扩展 zip（dist/Fnn-ext-<id>-v<ver>.zip：根为 ext.conf / ext.sh / lib / profiles，无 module.prop）
+│   ├── ext-template/      # 第三方扩展模板（ext.conf / ext.sh）
 │   └── app-labels/AppLabels.java # 应用名 dex 源码（用 d8 编译后替换 bin/app-labels.jar）
-├── tests/run-tests.sh     # 模拟 sysfs 测试（684 项断言）
+├── tests/run-tests.sh     # 模拟 sysfs 测试（1072 项断言）
 ├── screenshots/           # WebUI 四页签参考截图（不进 zip）
 └── dist/                  # 打包产物
 ```
@@ -313,11 +338,16 @@ Fnn/
 ### 方式 A：Magisk 刷入（推荐）
 
 1. 手机已 Root 并装好 Magisk / KernelSU / APatch；
-2. 把 `dist/Fnn-v1.2.2.zip` 刷入，重启；
+2. 把 `dist/Fnn-v2.0.0.zip` 刷入，重启；
 3. 开机会自动 `init`（抓基线）+ 进入 `normal` 模式 + 拉起守护进程；
-4. **打开控制面板**：KernelSU / APatch 在模块页点「打开 / 操作」即可进 WebUI；原生 Magisk 没有自带 WebView，
+4. **按需添加扩展**（可选，不装扩展核心照常工作）：`dist/Fnn-ext-thread-v1.0.0.zip`（Fnn 线程模块 1.0）和 `dist/Fnn-ext-mem-v1.0.0.zip`（Fnn 内存优化模块 1.0）是**纯扩展包**，两种方式任选：
+   - **核心 WebUI 内添加（推荐）**：打开 Fnn WebUI → 调度页底部「扩展模块」卡片 → 在输入框填入扩展 zip 的完整路径（例如 `/sdcard/Download/Fnn-ext-thread-v1.0.0.zip`，也可只填 `thread` / `mem`）→ 点「添加扩展」，立即安装并在卡片中显示已装扩展与「移除」按钮。
+   - **终端命令**：`su -c 'sh /data/adb/modules/perf-sched/sched ext install /sdcard/Download/Fnn-ext-thread-v1.0.0.zip'`（内存同理），随后 `sched ext list` 查看。
+
+   > 扩展不作为独立模块刷入，也不占模块列表；检测到非法包/不兼容核心时会直接拒绝并给出原因。首次启用会自动迁移旧版线程/内存状态。
+5. **打开控制面板**：KernelSU / APatch 在模块页点「打开 / 操作」即可进 WebUI；原生 Magisk 没有自带 WebView，
    用 KsuWebUI 或 MMRL 选中本模块打开同一个页面（详见下文「内置 WebUI 控制面板」）；
-5. 也可以用终端切模式（需要 `su`）：
+6. 也可以用终端切模式（需要 `su`）：
 
 ```sh
 su -c 'sh /data/adb/modules/perf-sched/sched status'
@@ -343,13 +373,15 @@ sched mode [normal|powersave|gaming|benchmark] [--no-timeout]   # 查看 / 切�
 sched refresh [on|off|max|auto|60|90|120|reset]      # 刷新率覆盖与开关（off=关闭该层并恢复系统默认）
 sched touch [on|off|max|normal|reset]                 # 触控采样率覆盖与开关（off=关闭并恢复基线）
 sched app [list|scan [--force]|set <包名> <模式>|nothread <包名> on|off|del <包名>|clear|on|off|fg]  # 应用独立模式管理（全部应用默认普通模式；可按应用不接管线程）
-sched mem                                            # 内存容量 / 颗粒 / zram / 当前 vm 参数
+sched mem                                            # 内存状态：装内存扩展显示 vm 参数；未装只显示容量/颗粒/zram 并提示安装
 sched status                                         # 状态摘要
-sched thread [status|apply|on|off]                   # 线程调度：查看 / 手动触发一轮 / 开关内置线程调度（默认关，实验性）
-sched compile [on [秒]|off|status]                    # 手动编译窗口（默认关，默认 300s）：窗口内 WORK/未知全核、LOW 仍小核（需线程调度开启）
-sched json                                           # 输出完整状态 JSON（只读，供内置 WebUI 使用）
-sched detect                                         # 探测：平台 / CPU / GPU / 显示模式 / 触控节点 / 内存
-sched restore                                        # 恢复到首次运行前的基线（含 cpuset 与线程亲和性）
+sched ext [list|status|install <zip|目录>|remove <id>|check <zip|目录>|api [--json]|new <id> [目录]]
+                                                     # 扩展管理：安装/卸载/校验/查看/接口/脚手架
+sched thread [status|apply|on|off]                   # 线程调度：查看 / 手动触发一轮 / 开关线程调度（默认关，实验性；需装线程模块）
+sched compile [on [秒]|off|status]                    # 编译窗口（自动识别着色器编译默认开，也可手动；默认 300s；需装线程模块且线程调度开启）
+sched json                                           # 输出完整状态 JSON（只读，含 extensions，供内置 WebUI 使用）
+sched detect                                         # 探测：平台 / CPU / GPU / 显示模式 / 触控节点 / 内存 / 扩展
+sched restore                                        # 恢复到首次运行前的基线（核心 + 各扩展）
 sched init                                           # 初始化 + 抓基线
 sched daemon                                         # 前台跑守护（调试用）
 ```
@@ -420,10 +452,17 @@ THREAD_DYN_DOWN_PCT=10      # 低载判定（%）
 THREAD_DYN_DOWN_WINDOWS=2   # 连续低载窗口数 → 回落小核
 THREAD_MIGRATE_MIN=3        # 每线程换绑最小间隔（秒，冷却 3~5s）
 THREAD_DYN_MAX=1            # 临时尖峰名额上限（1~2；Unity 游戏自动 2）
-# 手动编译窗口（sched compile on [秒] / off；默认关、不自动触发）
+# 编译窗口（自动识别着色器编译默认开；也可 sched compile on [秒] / off 手动）
 THREAD_COMPILE_MAX_MS=300000 # 编译窗口最长持续时间（ms，默认 300s）
 THREAD_COMPILE_EXIT_CORES=1  # 低载退出阈值（核，非 LOW 线程占用合计）
 THREAD_COMPILE_EXIT_WINDOWS=5 # 连续低载轮数（约 5s）→ 提前退出
+THREAD_COMPILE_AUTO=1        # 自动识别着色器编译（0 关闭）
+THREAD_COMPILE_AUTO_HINTS="shader compil spirv llvm clang glsl hlsl dxc pipeline pso"
+THREAD_COMPILE_AUTO_HINT_PCT=25   # 特征线程名触发占用阈值（%）
+THREAD_COMPILE_AUTO_BURST=3       # 并行高载突发线程数门槛（0 关闭该判定）
+THREAD_COMPILE_AUTO_BURST_PCT=60  # 并行高载单线程阈值（%）
+THREAD_COMPILE_AUTO_SUSTAIN=2     # 并行高载连续轮数
+THREAD_COMPILE_AUTO_COOLDOWN=10   # 两次窗口最小间隔（秒）
 ```
 
 
@@ -435,7 +474,7 @@ THREAD_COMPILE_EXIT_WINDOWS=5 # 连续低载轮数（约 5s）→ 提前退出
   - **未知线程观察**：`UNKNOWN`（top-app、未命中规则）首次出现先放任内核调度（观察期不写 affinity），观察 `THREAD_OBSERVE_MS`（默认 2000ms），每 `THREAD_OBS_SAMPLE_MS`（默认 250ms）读一次 ticks 与 `/proc/<pid>/task/<tid>/status` 的上下文切换次数；峰值 ≥ `THREAD_OBS_PEAK_PCT`（60%）或均值 ≥ `THREAD_OBS_AVG_PCT`（30%）→ 共享大核，否则前台小核 `[0-3]`；短命线程观察期内消失不处理；分类结果存 `state/thread_obs`（每行 `tid|comm|big/small`）；已分类线程不重审（均值再高也不重审），只有 comm 变化或 tid 重启（ticks 回绕）才重新观察；
   - **短窗尖峰补漏**：`WORK` 与已分类 small 的 `UNKNOWN` 每轮做一次 `THREAD_SAMPLE_MS`（默认 500ms）短窗采样（ticks 与上下文切换次数），窗口峰值 ≥ `THREAD_SPIKE_PCT`（60%）或唤醒 ≥ `THREAD_SPIKE_WAKE`（20）连续 `THREAD_SPIKE_WINDOWS`（默认 1 窗，单窗即生效）后成为候选；候选按分数（峰值×100+唤醒，同分取小 tid）取 `THREAD_DYN_MAX`（默认 1，**Unity 引擎特征**自动放宽到 2），临时升共享大核；冷却 `THREAD_MIGRATE_MIN`（默认 3s，建议 3~5s）；已临时升的线程连续 `THREAD_DYN_DOWN_WINDOWS`（默认 2）窗低载（峰值 < `THREAD_DYN_DOWN_PCT` 且唤醒低于门槛）且冷却到期才回落小核；临时状态用 `thread_sample` 的 `up` 字段（1=临时）跟踪，观察分类 big 的线程不受它影响；
   - **Unity 引擎特征**：线程名出现 `UnityMain` / `UnityGfxDeviceW` / `FMOD` / `Job.Worker` / `Choreograph` 等即识别（不按包名枚举）；Unity 游戏临时尖峰名额放宽到 2；`sched thread` 显示 `引擎特征: Unity（游戏共享池 c3，动态上限 2）`；
-  - **手动编译窗口（v1.2.2，默认关）**：`sched compile on [秒]`（默认 300s）/ `off` / `status`，或 WebUI 线程卡片「开启编译窗口」「结束窗口」。窗口有效期内对当前目标包：top-app 非 `LOW` 线程（`WORK` / 未知）→ 全核 `ff`（`[0-7]`），`MAIN` / `RENDER` 保持共享大核 `c0`，`LOW` / 后台线程保持 `[4-5]`（`30`），规则文件规则最优先；窗口内跳过未知 2s 观察与短窗采样，新未知线程也直接全核。开启后前 5s 为宽限；之后连续 5 轮非 LOW 占用合计 `<1 核` 或到达截止时间即自动退出，恢复两级分级；窗口状态存 `state/thread_compile`（`pkg|start|until|lowcnt`），目标切换 / 离桌 / `nothread` / 线程关闭 / `sched restore` 清理；仅支持 `THREAD_MODE=auto` 且内置线程调度开启；
+  - **编译窗口（自动识别着色器编译默认开 + 手动）**：自动识别规则见上文「新增与调整」；`sched compile on [秒]`（默认 300s）/ `off` / `status` 或 WebUI 线程卡片「开启编译窗口」「结束窗口」可手动控制。窗口有效期内对当前目标包：top-app 非 `LOW` 线程（`WORK` / 未知）→ 全核 `ff`（`[0-7]`），`MAIN` / `RENDER` 保持共享大核 `c0`，`LOW` / 后台线程保持 `[4-5]`（`30`），规则文件规则最优先；窗口内跳过未知 2s 观察与短窗采样，新未知线程也直接全核。开启后前 5s 为宽限；之后连续 5 轮非 LOW 占用合计 `<1 核`（自动窗口在特征线程仍活跃时除外）或到达截止时间即退出，恢复两级分级；窗口状态存 `state/thread_compile`（`pkg|start|until|lowcnt|src`），自动识别节奏存 `thread_compile_auto`（`目标包|连续轮数|armed`），冷却结束时间存 `thread_compile_end`，当前应用停用标记存 `thread_compile_suppress`；目标切换 / 离桌 / `nothread` / 线程关闭 / `sched restore` 清理；支持 `THREAD_MODE=auto` 且内置线程调度开启；
   - **规则优先**：`threads.conf` 命中的线程始终按规则绑定（规则为共享大核时预留整组大核），不参与观察 / 尖峰改写；
   - 守护进程内前台识别结果缓存 4 秒（`state/thread_fg`）；切桌面 / 离开目标 App、线程退出时恢复全核并清理采样 / 观察 / pending / 应用记录；观察期与短窗采样在守护进程轮询内同步完成（首次出现未知线程时该轮约多 2s，其余每轮约多 0.5s）；
   - `sched thread` 显示两级分级参数、`大核共享池: CPU 7 6 (mask c0)`、`小核分组: 前台工作 CPU 0 1 2 3 (mask f) · 后台/低优 CPU 4 5 (mask 30)`、引擎特征、前台、目标进程、已绑定线程与平滑占用前 5；
@@ -510,9 +549,41 @@ $TOUCH_NODES
 "
 ```
 
-## 内存调度（轻量）
+## 扩展模块（v2.0：Fnn 线程模块 1.0 / Fnn 内存优化模块 1.0）
 
-针对 **8GB 内存（测试机为 SK Hynix 海力士颗粒）** 做的保守微调，只有 6 个 `/proc/sys/vm` 参数，全部在 `profiles/*.conf` 里：
+v2.0 起线程调度与内存优化不再内置在核心里，而是两个**可单独安装**的扩展包：
+
+| 扩展 | 包名（`dist/`） | id / kind | 版本 | 说明 |
+|---|---|---|---|---|
+| Fnn 线程模块 | `Fnn-ext-thread-v1.0.0.zip` | `thread` / `thread` | 1.0.0 | 两级分级线程调度 + cpuset 分组 + 自动识别着色器编译窗口 + 按应用 nothread（行为与 v1.2.2 内置一致，默认关闭） |
+| Fnn 内存优化模块 | `Fnn-ext-mem-v1.0.0.zip` | `mem` / `mem` | 1.0.0 | 四模式轻量 vm 参数（gaming / benchmark 微调，normal / powersave 恢复系统默认） |
+
+- **纯扩展包 + 核心内添加**：扩展 zip 顶层直接是 `ext.conf` / `ext.sh` / `lib/` / `profiles/`，不含 `module.prop`，不作为模块刷入、不占模块列表；在核心 WebUI「扩展模块」卡片填入 zip 路径点「添加扩展」即可安装（输入 `thread`/`mem` 自动映射到下载目录默认文件名），也可 `sched ext install <zip|目录>`；核心复制扩展本体到 `/data/adb/fnn-ext/<id>/`（兼容旧可刷包的 `payload/` 结构，只取扩展负载）；
+- **各自独立**：线程包只含线程/cpuset 与线程配置（`profiles/gaming.conf`、`profiles/threads.conf`），内存包只含 vm 配置（`profiles/*.conf`）；两者互不包含对方逻辑与配置；
+- **自动加载**：核心每次切模式 / 守护轮询 / WebUI 读取时自动扫描扩展目录并调用扩展钩子，不需要改任何配置；卸载扩展核心自动退回降级状态；
+- **数据位置**：用户配置 `conf/ext/<id>/`（覆盖扩展内 `profiles/<mode>.conf`，升级扩展不丢）；运行状态 `state/ext/<id>/`（线程：`thread_active` / `thread_applied` / `thread_obs` / `thread_compile` / `thread_compile_auto` / `thread_compile_end` / `thread_compile_suppress` / `thread_engine` / `cpuset_baseline` 等；内存：`vm_baseline` / `applied`）；已装清单 `state/ext/installed`；
+- **升级迁移**：首次启用线程模块会把旧 `state/thread_*`、`state/cpuset_baseline`、`conf/threads.conf` 迁入扩展目录；首次启用内存模块会从核心旧基线 `baseline.txt` 的 `vm|路径|值` 行迁移系统默认值，否则现场抓取 `/proc/sys/vm`；
+- **未安装时**：核心照常调 CPU / GPU / 刷新率 / 触控；`sched json` 的 `thread` / `mem` 为 `null`；`sched thread` / `sched compile` 提示安装命令并返回 1；`sched mem` 只显示容量 / 可用 / zram / 颗粒并提示安装；WebUI 隐藏对应开关并在卡片内显示安装命令；
+- **常用命令**：
+
+```sh
+sched ext list                                   # 已装扩展（id / kind / 版本 / 接口 / 状态）
+sched ext install <zip|目录>                     # 安装或升级（校验 zip 路径安全、ext.conf、EXT_API、EXT_MIN_CORE、ext.sh 语法与必需函数）
+sched ext check <zip|目录>                       # 只校验不安装
+sched ext remove <id>                            # 卸载（先调用扩展 restore 恢复基线，再删代码并重新应用当前模式）
+sched ext status                                 # 扩展摘要（同 sched status 里的扩展行）
+sched ext api [--json]                           # 查看当前核心支持的接口与函数契约
+sched ext new myext ./myext                      # 生成第三方扩展骨架（ext.conf + ext.sh）
+```
+
+- **第三方接入**：接口规范见 [`docs/ext-api.md`](docs/ext-api.md)（英文版 [`docs/ext-api.en.md`](docs/ext-api.en.md)）。`EXT_API=1` 要求 `ext.sh` 提供 `ext_apply` / `ext_poll` / `ext_status` / `ext_json` / `ext_cmd` / `ext_restore` / `ext_on_app_change`，可选 `ext_interval` / `ext_detect`；`sched ext check` 会做静态校验，`tools/build-ext.sh <id>` 打成纯扩展包 zip（顶层 `ext.conf` / `ext.sh` / `lib` / `profiles`）；也可直接 `sched ext install <扩展目录>`。核心在隔离子 shell 中调用扩展，扩展不能修改核心全局状态，只能通过 `state/ext/<id>/` 文件共享状态；
+- **接口版本策略**：`EXT_API` 不匹配或 `EXT_MIN_CORE` 高于当前核心版本时扩展会被标记为不兼容并跳过（`sched ext list` 与 `sched json` 的 `extensions[].reason` 会写明原因），核心照常运行；未来核心大版本升级会在文档中说明 API 变更。
+
+## 内存优化扩展（Fnn 内存优化模块 1.0）
+
+> v2.0 起由 **Fnn 内存优化模块 1.0**（`mem` 扩展，`ext/mem/`）提供，需先 `sched ext install` 安装；参数在扩展的 `ext/mem/profiles/*.conf`，用户可在 `conf/ext/mem/*.conf` 覆盖；未安装时 `sched mem` 只显示基础内存信息。
+
+针对 **8GB 内存（测试机为 SK Hynix 海力士颗粒）** 做的保守微调，只有 6 个 `/proc/sys/vm` 参数：
 
 | 参数 | 作用 | powersave | gaming | benchmark |
 |---|---|---|---|
@@ -530,7 +601,7 @@ $TOUCH_NODES
 - **颗粒品牌不影响参数**：海力士 / 三星 / 美光只是展示用。识别顺序：先读 `/sys/block/sda/device/vendor` 与 `/sys/block/sda/device/model`（都读，合并匹配），归一成
   「SK Hynix（海力士）」这类文本；节点不存在或未识别时回退 `ro.boot.ddr_manufacturer` 等 boot 属性；仍读不到就显示未检测到，可在 `conf/platform.local.sh` 里写 `MEM_VENDOR="SK Hynix（海力士）"` 覆盖。
 - 查看现状：`sched mem`（容量档位、可用内存、zram、颗粒、当前 6 个 vm 值、当前模式生效的内存参数）。
-- 想更保守：把 `profiles/gaming.conf` 的 `VM_*` 整段删掉或留空，就回到纯 CPU/GPU/显示层调度；
+- 想更保守：把扩展 `ext/mem/profiles/gaming.conf` 的 `VM_*` 整段删掉/留空，或在 `conf/ext/mem/gaming.conf` 写空值，就回到纯 CPU/GPU/显示层调度；
   想自己调，按上面的范围直接改值（swappiness 0–200、两个 ratio 0–100、两个 centisecs 0–60000、cache_pressure 0–1000，越界会被跳过并记日志）。
 
 ## 应用独立模式管理（按 App 自动切模式）
@@ -583,7 +654,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 控制页面已经直接写进模块：`magisk/webroot/index.html`，用户态零依赖（单个 HTML，无 CDN、无网络请求），随 zip 一起装到
 `/data/adb/modules/perf-sched/webroot/`。**不需要单独装 App。**
 
-> 界面参考图：`screenshots/webui-{perf,display,apps,status}.png` 是在红米 Note 12 5G 视口（393×873 dp，1080×2400 渲染）下截的四个页签，可直接发给做界面的外援对照（这四张截图不进模块 zip）。
+> 界面参考图：`screenshots/webui-{perf,display,apps,status}.png` 是在红米 Note 12 5G 视口（393×873 dp，1080×2400 渲染）下截的旧版四页签（不进模块 zip）。v2.0 起「显示」卡片已并入「调度」页，底部页签为 **调度 / 应用 / 状态 / 我的** 四个。
 
 | 调度 | 显示 |
 |---|---|
@@ -603,10 +674,10 @@ sched app fg                            # 立即识别一次前台应用并更�
 
 ### 页面能做什么
 
-- **调度**：四模式分段切换（普通 / 省电 / 游戏 / 跑分，跑分页签内带剩余秒数倒计时）；**「内置线程调度」卡片与开关**（实验性、默认关闭；开启由 Fnn 写 cpuset + 绑线程；关闭后不写 cpuset、不绑线程，可接外部 fas-rs / Uperf / Scene 线程模块，勿与外部 CPU 频率调度同开）；线程卡片下方有**「开启编译窗口 / 结束窗口」**按钮与状态行（手动开启默认 300s，窗口内工作线程全核、LOW 仍小核；线程调度关闭时禁用开启）；小核 / 大核 / GPU 当前频率区间进度条（按模式配置与设备实际频点绘制）；游戏模式下说明文字附带线程亲和性分配（前台重负载 → 大核、前台 → 小核 0-3、后台 → 小核 4-5；线程调度启用时追加自动选核 / 固定规则条数；关闭内置线程调度时提示交给外部模块）；内存微调 6 个 vm 值（底部「内置调度」说明与「应用独立模式」入口卡片已在 v1.1.2 移除，入口改走底部标签栏）；
-- **显示**：刷新率总开关 + 档位胶囊（`max` / `auto` / 设备实际检测到的每个 fps 档），触控采样率总开关 + `max` / `normal`；关闭时胶囊自动置灰；
+- **调度**（已并入刷新率 / 触控等显示层）：四模式分段切换（普通 / 省电 / 游戏 / 跑分，跑分页签内带剩余秒数倒计时）；**「内置线程调度」卡片与开关**（实验性、默认关闭；开启由 Fnn 写 cpuset + 绑线程；关闭后不写 cpuset、不绑线程，可接外部 fas-rs / Uperf / Scene 线程模块，勿与外部 CPU 频率调度同开）；线程卡片下方有**「开启编译窗口 / 结束窗口」**按钮与状态行（默认自动识别着色器编译并自动开启，状态行标注「自动识别」；也可手动开启 / 结束，默认 300s，窗口内工作线程全核、LOW 仍小核；线程调度关闭时禁用开启）；小核 / 大核 / GPU 当前频率区间进度条（按模式配置与设备实际频点绘制）；游戏模式下说明文字附带线程亲和性分配（前台重负载 → 大核、前台 → 小核 0-3、后台 → 小核 4-5；线程调度启用时追加自动选核 / 固定规则条数；关闭内置线程调度时提示交给外部模块）；内存微调 6 个 vm 值（底部「内置调度」说明与「应用独立模式」入口卡片已在 v1.1.2 移除，入口改走底部标签栏）；**扩展模块**卡片（列出已装线程/内存扩展并带「移除」按钮，输入框填入扩展 zip 完整路径点「添加扩展」即可安装，支持输入 `thread` / `mem` 自动映射下载目录默认包名）；**显示层**（刷新率总开关 + 档位胶囊 `max` / `auto` / 设备实际检测到的每个 fps 档，触控采样率总开关 + `max` / `normal`；关闭时胶囊自动置灰）；
 - **应用**：应用独立模式总开关、当前前台（显示应用名 + 包名）与接管状态（可手动刷新）；用户应用卡片（进入时自动扫描 / 「重新扫描」、按应用名或包名搜索）列出所有用户层应用，每行显示应用名、包名与模式，含两个下拉：模式 `普通 / 省电 / 游戏 / 跑分` 与线程策略 `线程接管 / 不接管线程`，默认普通 + 接管线程，选中即保存规则；下方可手动输入包名添加（包名 + 模式，回车也可提交）、「全部重置为普通」（二次确认）；
-- **状态**：设备/模式/守护摘要（含「调度引擎: 内置」与「线程亲和性」当前 cpuset 值、「线程调度」模式 / 目标前台 / 固定规则或绑定数量；关闭内置线程调度时显示「已关闭（使用外部线程模块）」）、版本更新检查、运行日志尾部、恢复基线（二次确认）、**语言切换（简体中文 / English）**、测试与反馈（邮箱，版本标 `Fnn v1.2.2`）。
+- **状态**：设备/模式/守护摘要（含「调度引擎: 内置」与「线程亲和性」当前 cpuset 值、「线程调度」模式 / 目标前台 / 固定规则或绑定数量；关闭内置线程调度时显示「已关闭（使用外部线程模块）」）、运行日志尾部、恢复基线（二次确认）。
+- **我的**：顶部项目卡片（`hao553` · 点击即进入我的项目 `https://github.com/hao553/Fnn`，整张卡片可点）、**语言切换（简体中文 / English）**、**版本更新检查**、**测试与反馈**（邮箱，版本号 `Fnn v2.0.0`）。
 
 ### 实现方式与安全
 
@@ -618,7 +689,7 @@ sched app fg                            # 立即识别一次前台应用并更�
   - 数据侧：`sched json` 不再用 shell 循环拼 JSON，频点换算全部在 `lib/web.awk` 内完成；外部进程从约 471 次降到约 28 次，单次约 0.03s（原约 0.47s）；显示模式与前台上一次结果分别缓存到 `state/display_modes`、`state/app_fg`，`json` 不再触发 `dumpsys`；
   - 页面侧：去掉模糊/大面积渐变/发光/入场动画；轮询只渲染当前页签，切页签才渲染对应页；文本与 HTML 写入做 diff 缓存，值没变不碰 DOM；后台轮询不触碰忙碌态与按钮；
 - 屏幕适配：按红米 Note 12 5G 的 6.67 英寸 2400×1080 竖屏（约 393×873 dp）全屏设计；顶部设备名优先显示 `ro.product.marketname`（如「Redmi Note 12 5G」），读不到退回平台名；真机全屏（`window.ksu` 存在）时隐藏演示用假状态栏，底栏用 `env(safe-area-inset-bottom)` 留出手势条安全区；
-- **中英双语**：顶部右侧语言按钮与状态页「语言 / Language」卡片都可以切换，静态文案通过 `data-en` 属性、动态文案通过 `L(zh, en)` 切换，当前语言保存在 `localStorage` 的 `fnn_lang`；首次打开读取 `navigator.language`，非中文系统默认英文（平台名里的「未真机验证」同步显示为 “not hardware-verified”）；切换语言后会立即重绘当前页签与更新卡片；
+- **中英双语**：顶部右侧语言按钮与「我的」页「语言 / Language」卡片都可以切换，静态文案通过 `data-en` 属性、动态文案通过 `L(zh, en)` 切换，当前语言保存在 `localStorage` 的 `fnn_lang`；首次打开读取 `navigator.language`，非中文系统默认英文（平台名里的「未真机验证」同步显示为 “not hardware-verified”）；切换语言后会立即重绘当前页签与更新卡片；
 - 已知边界：WebUI 依赖宿主注入 `window.ksu`，若某些管理器版本签名不同，页面会提示未检测到接口而不是报错；真机 WebView 的 `ksu.exec` 回调行为与本项目端到端模拟环境可能有差异，遇到把现象发回即可适配。
 
 ## 自定义配置
@@ -664,9 +735,16 @@ sched app fg                            # 立即识别一次前台应用并更�
 | `THREAD_DYN_DOWN_WINDOWS` | 连续低载窗口数后回落小核，默认 2 |
 | `THREAD_MIGRATE_MIN` | 同线程换绑最小间隔（秒），默认 3（建议 3~5s） |
 | `THREAD_DYN_MAX` | 临时尖峰名额上限，默认 1（1~2；Unity 游戏自动 2） |
-| `THREAD_COMPILE_MAX_MS` | 手动编译窗口最长持续时间（ms），默认 300000（300s） |
+| `THREAD_COMPILE_MAX_MS` | 编译窗口（自动 / 手动）最长持续时间（ms），默认 300000（300s） |
 | `THREAD_COMPILE_EXIT_CORES` | 编译窗口低载退出阈值（非 LOW 线程占用合计，核），默认 1 |
 | `THREAD_COMPILE_EXIT_WINDOWS` | 编译窗口连续低载轮数（约 1s/轮），默认 5 |
+| `THREAD_COMPILE_AUTO` | 自动识别着色器编译开关（0/1），默认 1 |
+| `THREAD_COMPILE_AUTO_HINTS` | 编译特征线程名词表（小写子串，空格分隔），默认 `shader compil spirv llvm clang glsl hlsl dxc pipeline pso` |
+| `THREAD_COMPILE_AUTO_HINT_PCT` | 特征线程触发占用阈值（%），默认 25 |
+| `THREAD_COMPILE_AUTO_BURST` | 并行高载突发线程数门槛，默认 3（0 关闭该判定） |
+| `THREAD_COMPILE_AUTO_BURST_PCT` | 并行高载单线程占用阈值（%），默认 60 |
+| `THREAD_COMPILE_AUTO_SUSTAIN` | 并行高载连续轮数，默认 2 |
+| `THREAD_COMPILE_AUTO_COOLDOWN` | 两次编译窗口最小间隔（秒），默认 10 |
 | `THREAD_DYN_WINDOWS` / `THREAD_DYN_WIN_PCT` / `THREAD_DYN_AVG_PCT` | v1.2.1 旧动态参数，兼容保留，v1.2.2 不再用于 UNKNOWN 审核 |
 
 ### 加一个新平台
@@ -688,7 +766,7 @@ sched app fg                            # 立即识别一次前台应用并更�
 5. **线程调度维护**：`state/thread_active` 存在时每轮（约 1 秒）按当前模式维护——`auto` 模式做关键线程即时共享、小核分组、未知线程 2s 观察（250ms 采样）、WORK 短窗尖峰（500ms 采样）与低载回落、新线程补绑、退出恢复；`rules` 模式按规则补绑 / 恢复；每 15 轮强制重写一次；`state/thread_active` 不在但 `state/thread_applied` 还有残留记录时调用 `thread_disable` 收尾。
 
 状态文件都在 `$SCHED_HOME/state/`：`mode_target`、`mode_applied`、`refresh_override`、`touch_override`、
-`guard.spec`、`benchmark_deadline`、`summary.txt`、`daemon.pid`、`baseline.txt`（基线）、`cpuset_baseline`（cpuset 原值）、`display_modes`（显示模式缓存）、`platform.cache`（平台探测缓存：`版本|平台文件名`，`sched detect` 绕过、`sched json` 只读不写）、`thread_active`（生效配置：`auto|规则文件或-|名额|门槛|确认|保护|旧动态窗|旧单窗%|旧均值%|冷却s|降%|降窗|动态上限|尖峰%|尖峰窗|短窗ms|观察ms|观察采样ms|观察峰值%|观察均值%|尖峰唤醒|编译上限ms|低载核|低载轮` 或 `rules|规则文件`，旧 6 字段自动格式仍可解析、新参数走默认）、`thread_applied`（已绑定线程记录，每行 `tid|掩码|线程名`）、`thread_sample`（自动选核采样：首行 `总tick|目标包名|时间戳`，随后 `tid|ticks|平滑占用|线程名|角色|up(临时尖峰标记)|usum|dn|lchg|spk`，旧 4 字段格式仍可读取）、`thread_obs`（未知线程观察分类：每行 `tid|comm|big/small`，已分类不重审）、`thread_compile`（手动编译窗口：`目标包|开始时间戳|截止时间戳|连续低载计数`，无窗口时不存在）、`thread_pending`（兼容保留，v1.2.2 起不再写入并每轮清理）、`thread_fg`（前台识别缓存：`时间戳|包名`，`-` 表示无目标），
+`guard.spec`、`benchmark_deadline`、`summary.txt`、`daemon.pid`、`baseline.txt`（基线）、`cpuset_baseline`（cpuset 原值）、`display_modes`（显示模式缓存）、`platform.cache`（平台探测缓存：`版本|平台文件名`，`sched detect` 绕过、`sched json` 只读不写）、`thread_active`（生效配置：`auto|规则文件或-|名额|门槛|确认|保护|旧动态窗|旧单窗%|旧均值%|冷却s|降%|降窗|动态上限|尖峰%|尖峰窗|短窗ms|观察ms|观察采样ms|观察峰值%|观察均值%|尖峰唤醒|编译上限ms|低载核|低载轮|自动识别开关|特征词|特征阈值|突发数|突发阈值|连续轮|冷却s` 或 `rules|规则文件`，旧格式自动格式仍可解析、新参数走默认）、`thread_applied`（已绑定线程记录，每行 `tid|掩码|线程名`）、`thread_sample`（自动选核采样：首行 `总tick|目标包名|时间戳`，随后 `tid|ticks|平滑占用|线程名|角色|up(临时尖峰标记)|usum|dn|lchg|spk`，旧 4 字段格式仍可读取）、`thread_obs`（未知线程观察分类：每行 `tid|comm|big/small`，已分类不重审）、`thread_compile`（编译窗口：`目标包|开始时间戳|截止时间戳|连续低载计数|来源(manual/auto)`，无窗口时不存在）、`thread_compile_auto`（自动识别突发状态：`目标包|连续轮数|armed(0/1)`）、`thread_compile_end`（上次窗口结束时间戳，用于冷却）、`thread_compile_suppress`（`sched compile off` 停用自动识别的当前应用包名）、`thread_pending`（兼容保留，v1.2.2 起不再写入并每轮清理）、`thread_fg`（前台识别缓存：`时间戳|包名`，`-` 表示无目标），
 应用接管相关有 `app_auto`、`app_active`、`app_return_mode`、`app_fg`、`app_skip`，以及应用扫描缓存 `app_installed`、`app_installed_ts` 和应用名缓存 `app_labels`；
 日志在 `$SCHED_HOME/log/sched.log`。
 
@@ -708,9 +786,9 @@ sched app fg                            # 立即识别一次前台应用并更�
 - 跑分模式：默认 600 秒回退；`--no-timeout` 可以关掉这次的回退；
 - 游戏模式线程亲和性没生效 / 想确认落点：`sched detect` 看 `cpuset:` 段（根路径与各组当前 `cpus` 与基线），或看模式摘要里的「线程亲和性」行；`/dev/cpuset` 不存在或节点不可写会记一条 WARN 并跳过，调频不受影响；如果游戏反而更卡，把 `gaming.conf` 的 `CPUSET_TOP_APP` 改成 `"big,little:0-3"` 或 `CPUSET_ENABLED=0` 后重新 `sched mode gaming`；
 - **游戏帧率低 / 抖动大（CPU 已满频、温度正常）**：内置线程调度默认就是关闭的（`THREAD_ENGINE_ENABLED=0`），如果你手动开启过，先 `sched thread off`（或 WebUI 调度页「内置线程调度」开关）关闭；也可只对单个游戏设「不接管线程」（WebUI 应用页第二下拉，或 `sched app nothread <包名> on`）。关闭后不再写 cpuset、不绑线程，CPU / GPU / 显示 / 内存仍由 Fnn 调节，可接入外部线程模块（fas-rs / Uperf / Scene 等的线程部分），但不要再同时开启外部 CPU 频率调度；`sched thread` 第一行会显示当前是「内置（开）」还是「已关闭（使用外部线程模块）」；
-- **游戏内「编译着色器」/大更新后加载慢**：内置线程调度开启后，进入游戏看到编译界面时执行 `sched compile on`（默认 300s）或点 WebUI 线程卡片「开启编译窗口」；窗口内工作/未知线程会临时放开全核 `[0-7]`（关键线程仍共享大核、LOW 仍小核），连续低载约 5s 或到点自动退出；`sched compile status` 查看剩余时间，`sched compile off` 提前结束；该功能默认关、不自动触发；
+- **游戏内「编译着色器」/大更新后加载慢**：内置线程调度开启并切到 gaming 后，默认会自动识别（特征线程名活跃，或多 WORK/未知线程并行高载突发）并开启编译窗口；若未命中你的游戏，可执行 `sched compile on`（默认 300s）或点 WebUI 线程卡片「开启编译窗口」手动开启。窗口内工作/未知线程临时放开全核 `[0-7]`（关键线程仍共享大核、LOW 仍小核），连续低载约 5s 或到点自动退出；`sched compile status` 查看剩余时间，`sched compile off` 提前结束并停用当前应用的自动识别；可在 `conf/ext/thread/gaming.conf` 调整 `THREAD_COMPILE_AUTO*`（设 `THREAD_COMPILE_AUTO=0` 关闭自动识别）；
 - **线程调度没生效 / 想确认绑定**：先 `sched thread` 看当前模式、两级分级参数、大核共享池、小核分组、前台、目标进程、已绑定线程与占用前 5；如果设备是单集群小核（如 410 / 425 / 429），日志会写「单一 CPU 集群（无独立大核），线程调度不启用」，属正常降级；自动模式下关键线程即时共享大核，未知线程观察 2s（250ms 采样；峰值≥60% 或均值≥30% 升大核，否则小核 `[0-3]`），WORK 与已分类 small 的 UNKNOWN 按 500ms 短窗尖峰（峰值≥60% 或唤醒≥20，1 窗生效）临时升大核，带冷却（3s）与低载 2 窗回落；观察期与采样会让 `thread apply` 多等最多 ~2s（仅在首次看到未知线程时）；短命线程不处理、已分类不重审，不是没生效；再 `sched detect` 看 `cpuset:` 与线程调度段；也可直接 `taskset -p <pid>` 或 `cat /proc/<pid>/task/*/comm`、`cat /proc/<pid>/task/*/cgroup` 对照；没绑定上常见原因：`/system/bin/taskset` 不存在（`which taskset` 确认）、`/proc` 不可读、当前前台是桌面/系统界面（自动模式不接管）、应用被设为「不接管线程」、线程 cgroup 不在 `top-app`（后台小核 30，不上大核）、`pidof` 不可用且 `/proc` 扫描不到；调参 `THREAD_SAMPLE_MS` / `THREAD_OBS_PEAK_PCT` / `THREAD_OBS_AVG_PCT` / `THREAD_SPIKE_PCT` / `THREAD_SPIKE_WAKE` / `THREAD_SPIKE_WINDOWS` / `THREAD_DYN_MAX` / `THREAD_MIGRATE_MIN`，不想自动就设 `THREAD_MODE="rules"`；固定规则模式线程名不一致时注意 Android 线程名限 15 字符会被截断；`sched mode gaming` 后 `top-app` 应是 `0-7`、离开目标/退出后恢复为全核；
-- 页面卡顿/迟钝排查：确认刷新的是新版（页脚/版本号 v1.2.2）；单次 `sched json` 在模拟环境约 0.02s，如明显偏慢，看是否 `state/platform.cache` 缺失（首次探测要遍历平台文件，守护进程启动或任意 `sched mode ...` 会写回缓存）或 `state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次可生成显示模式缓存）；
+- 页面卡顿/迟钝排查：确认刷新的是新版（页脚/版本号 v2.0.0）；单次 `sched json` 在模拟环境约 0.02s，如明显偏慢，看是否 `state/platform.cache` 缺失（首次探测要遍历平台文件，守护进程启动或任意 `sched mode ...` 会写回缓存）或 `state/display_modes` 缺失触发了 `dumpsys` 回退（`sched detect` 一次可生成显示模式缓存）；
 
 ## 测试
 
@@ -719,7 +797,7 @@ sh tests/run-tests.sh
 ```
 
 在临时目录里搭一棵假 sysfs（2 个 CPU 集群 + kgsl GPU + 触控节点 + 8GB meminfo / 3GB zram / 6 个 vm 节点）并 mock 掉 `getprop` / `settings` / `service` / `dumpsys` / `pm`，
-直接跑真实脚本，覆盖：四个模式的频点/governor/GPU/schedutil/触控/内存 vm 结果（含省电模式 60Hz 与 vm 恢复）、GPU 频点匹配（650→590 示例、精确档、越界、up/down 规则）、刷新率覆盖（60 / auto / reset / 非法值）、
+直接跑真实脚本（v2.0 起测试环境会把 `ext/thread`、`ext/mem` 复制到临时扩展目录并导出 `SCHED_EXT_DIR`，线程/内存用例改为经扩展执行，状态读写 `state/ext/<id>/`），覆盖：核心与扩展两层——无扩展时 `thread`/`mem` 为 `null`、安装/卸载/校验/版本拒装/路径穿越/缺函数/模板安装/迁移旧状态/隔离调用/JSON `extensions` 等，以及四个模式的频点/governor/GPU/schedutil/触控/内存 vm 结果（含省电模式 60Hz 与 vm 恢复）、GPU 频点匹配（650→590 示例、精确档、越界、up/down 规则）、刷新率覆盖（60 / auto / reset / 非法值）、
 刷新率与触控的 `off` / `on` 开关及配置层 `REFRESH_ENABLED=0` / `TOUCH_ENABLED=0`、
 `mem` 与 `detect` 的内存展示、`restore` 基线（含 vm 参数与 cpuset）、内置调度（不修改 fas-rs / Uperf 文件、摘要不含 delegate）、
 线程亲和性（cpuset 表达式解析、gaming 六个组写入值、normal/powersave/benchmark 不启用、切离 gaming 恢复基线、restore 恢复并删除基线、guard.spec 含 cpuset、无 cpuset 目录时降级）、
@@ -727,7 +805,7 @@ sh tests/run-tests.sh
 守护进程的外部切模式、跑分超时回退（含切回 normal 后 vm 还原）、
 应用独立模式（规则校验/列表、`app scan` 扫描用户应用 / 缓存复用 / `--force` 重扫、扫描后默认补齐普通规则、应用名缓存与无重复抓取、`app del` 对用户应用重置普通、`app clear` 重置为普通、进入映射 App 自动切模式、离开恢复、手动切全局模式后暂停接管 / 回普通应用不被切回 / 改规则与 `app on` 恢复接管、`app off/on` 开关、`app fg`、`--no-lock` 不写锁定）、
 `sched json`（字段与四套 profile 计算值、含 powersave、游戏 profile 的 cpuset 配置与当前 cpuset 值、`thread` 对象（启用 / 模式 / 规则文件 / 规则数 / 应用 / 已绑定数 / 目标包名 / 未启用状态）与 `switches.thread`、应用规则支持 powersave、机型市场名 `device.model`、无外部管理器字段、`apps` 默认普通规则、`installed` / `labels` / `installed_at`、只读不改状态、日志大小不变、`bench_remaining` 与 `app_return`、可被 `python3 -m json.tool` 解析）、
-内置线程调度开关（**默认关闭**；默认 gaming 不生成 `thread_active`、cpuset 保持原值、CPU/GPU 调频照常、`summary` / `status` / `json` / `detect` 显示关闭；`sched thread on` 后生成线程调度与 cpuset；`sched thread off` 恢复 cpuset 基线、解除线程绑定、清理 sample / applied；关闭状态下 `thread apply` 拒绝；无激活模式时也能开关）、按应用「不接管线程」（规则第三列 `nothread`、app list / json 显示、前台时释放全部线程到 `ff`、清理采样与待确认、重复轮询不写 affinity、关闭后恢复接管、火影扫描推荐 `gaming|nothread`）、共享大核池与 GPU 下限（gaming 显式 490MHz）以及静态检查；v1.2.2 新增两级分级 / 即时关键线程 / WORK 前台小核 f / LOW 后台 30 不升 / 未知 2s 观察（峰值、均值、短命 gone）/ 分类不重审 / comm 与 tid 重启重审 / 500ms 尖峰峰值与唤醒路径 / 低载回落 / 尖峰名额上限 2 / 已分类 big 保持 / 旧格式默认值 / 手动编译窗口（on/off/status、窗口内 WORK 与未知 ff、关键线程 c0、LOW 30、新未知不观察、高载重置低载计数、5 轮低载退出、超时退出、目标切换清理、JSON compile 字段、非法参数与未开线程调度拒绝）等。当前 **820 项断言**全部通过（Linux 的 `dash`）。
+内置线程调度开关（**默认关闭**；默认 gaming 不生成 `thread_active`、cpuset 保持原值、CPU/GPU 调频照常、`summary` / `status` / `json` / `detect` 显示关闭；`sched thread on` 后生成线程调度与 cpuset；`sched thread off` 恢复 cpuset 基线、解除线程绑定、清理 sample / applied；关闭状态下 `thread apply` 拒绝；无激活模式时也能开关）、按应用「不接管线程」（规则第三列 `nothread`、app list / json 显示、前台时释放全部线程到 `ff`、清理采样与待确认、重复轮询不写 affinity、关闭后恢复接管、火影扫描推荐 `gaming|nothread`）、共享大核池与 GPU 下限（gaming 显式 490MHz）以及静态检查；v1.2.2 新增两级分级 / 即时关键线程 / WORK 前台小核 f / LOW 后台 30 不升 / 未知 2s 观察（峰值、均值、短命 gone）/ 分类不重审 / comm 与 tid 重启重审 / 500ms 尖峰峰值与唤醒路径 / 低载回落 / 尖峰名额上限 2 / 已分类 big 保持 / 旧格式默认值 / 手动编译窗口（on/off/status、窗口内 WORK 与未知 ff、关键线程 c0、LOW 30、新未知不观察、高载重置低载计数、5 轮低载退出、超时退出、目标切换清理、JSON compile 字段、非法参数与未开线程调度拒绝） / 自动识别着色器编译（特征线程名阈值触发与低载不触发、WORK/未知全核与关键线程保护、特征活跃不计低载、冷却与重开、compile off 停用与切换应用恢复、并行高载突发连续 2 轮触发、armed 防重复、THREAD_COMPILE_AUTO=0 关闭、JSON src 与状态标注自动）等。当前 **1072 项断言**全部通过（Linux 的 `dash`）。
 
 页面另做过端到端交互验证：本地起 `http.server` 注入模拟 `window.ksu`（把 `exec` 转给 `sh -c` 执行真实 `sched`），
 用 Playwright 依次点过四个页签的交互（四按钮模式切换、点击游戏发出 `mode gaming` 且描述出现「线程亲和性：前台重负载 大核、前台 小核 0-3、后台 小核 4-5」、状态页显示当前线程亲和性行、点省电发出 `mode powersave`、应用页自动扫描用户应用并显示中文应用名、行内与添加下拉均含普通/省电/游戏/跑分、改模式、全部重置为普通二次确认、刷新率/触控开关与档位、恢复基线二次确认、轮询刷新），无控制台报错。

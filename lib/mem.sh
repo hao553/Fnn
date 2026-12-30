@@ -1,12 +1,9 @@
 #!/system/bin/sh
-# 内存调度（轻量保守）
+# 内存基础信息（设备信息，属于核心）
 #
-# 设计原则（针对 8GB 内存测试机，SK Hynix 颗粒）：
-#   - 只调少量 /proc/sys/vm 参数，且只做小幅改动，normal 模式保持系统默认
-#   - 不改 zram 容量 / 不重置 swap / 不 drop_caches / 不杀后台进程（这些要么卡顿，要么丢缓存）
-#   - 内存品牌（海力士/三星/美光）不影响调参，只做展示；参数按容量档位与场景取值
-#   - CPU/GPU 全部由本模块内置调度直接写入（不检测、不委托 fas-rs / Uperf / Scene 等外部管理器），内存微调独立生效
-#   - 所有写入失败（节点不存在/只读）都跳过并记日志，不中断流程
+# v2.0 起内存 vm 参数优化迁出为独立扩展 Fnn 内存优化模块（ext/mem）；
+# 核心只保留容量 / 可用 / 颗粒 / zram 的只读展示，供 sched status / detect / mem 与 WebUI 使用。
+# 核心不写任何 /proc/sys/vm 节点，vm 写入与基线恢复由内存扩展负责。
 
 # 从 /proc/meminfo 取某个字段（kB）
 mem_kb_field() {
@@ -116,16 +113,6 @@ zram_info() {
   printf '%s' "$_out"
 }
 
-# 所有 vm 节点的当前值，单行 "k=v k=v ..."
-vm_current_line() {
-  local _k _v _out=""
-  for _k in $VM_KNOBS; do
-    _v=$(read_val "$SCHED_PROC/sys/vm/$_k")
-    _out="${_out}${_out:+ }$_k=${_v:--}"
-  done
-  printf '%s' "$_out"
-}
-
 # 内存概况一句话（用于摘要 / detect）
 mem_summary_text() {
   local _t _a _gb _v _z _out
@@ -140,71 +127,4 @@ mem_summary_text() {
   [ -n "$_v" ] && _out="${_out} 颗粒=${_v}"
   [ -n "$_z" ] && _out="${_out} zram=${_z}"
   printf '%s' "$_out"
-}
-
-# profile 变量 → 节点名
-mem_var_for_knob() {
-  case "$1" in
-    swappiness)               printf 'VM_SWAPPINESS' ;;
-    dirty_ratio)              printf 'VM_DIRTY_RATIO' ;;
-    dirty_background_ratio)   printf 'VM_DIRTY_BACKGROUND_RATIO' ;;
-    dirty_writeback_centisecs) printf 'VM_DIRTY_WRITEBACK_CENTISECS' ;;
-    dirty_expire_centisecs)   printf 'VM_DIRTY_EXPIRE_CENTISECS' ;;
-    vfs_cache_pressure)       printf 'VM_VFS_CACHE_PRESSURE' ;;
-  esac
-}
-
-# 把 profile 里非空的 vm 参数写到 /proc/sys/vm；留空的参数恢复基线原值（系统默认）
-# 结果放进 MEM_APPLIED（尽在 profile 显式指定并成功写入时记录）
-apply_mem() {
-  local _k _var _val _f _cur _base _explicit=0 _ok=0 _restored=0 _line=""
-  for _k in $VM_KNOBS; do
-    _var=$(mem_var_for_knob "$_k")
-    _f="$SCHED_PROC/sys/vm/$_k"
-    eval "_val=\${$_var:-}"
-
-    # 留空 = 恢复系统默认（基线值）；基线里没有该节点就保持现状
-    if [ -z "$_val" ]; then
-      _base=$(baseline_get "vm" "$_f")
-      [ -n "$_base" ] || continue
-      _cur=$(read_val "$_f")
-      [ "$_cur" = "$_base" ] && continue
-      if write_val "$_f" "$_base" >/dev/null; then
-        _restored=$((_restored + 1))
-      fi
-      continue
-    fi
-
-    if ! is_uint "$_val"; then
-      log "WARN 内存参数 $_var=$_val 不是非负整数，跳过"
-      continue
-    fi
-    # 范围保护：越界值内核会拒绝，这里先挡掉，避免写入日志刷屏
-    case "$_k" in
-      swappiness)                [ "$_val" -le 200 ] || { log "WARN $_var=$_val 超出 0~200，跳过"; continue; } ;;
-      dirty_ratio|dirty_background_ratio) [ "$_val" -le 100 ] || { log "WARN $_var=$_val 超出 0~100，跳过"; continue; } ;;
-      vfs_cache_pressure)        [ "$_val" -le 1000 ] || { log "WARN $_var=$_val 超出 0~1000，跳过"; continue; } ;;
-      *)                         [ "$_val" -le 60000 ] || { log "WARN $_var=$_val 超出 0~60000，跳过"; continue; } ;;
-    esac
-    _explicit=$((_explicit + 1))
-    if write_val "$_f" "$_val" >/dev/null; then
-      _ok=$((_ok + 1))
-      guard_record "$_f" "$_val"
-      _line="${_line}${_line:+ }$_var=$_val"
-    fi
-  done
-
-  if [ "$_explicit" -gt 0 ]; then
-    if [ "$_ok" -gt 0 ]; then
-      MEM_APPLIED="$_line"
-    else
-      MEM_APPLIED="未生效（vm 节点不可写）"
-    fi
-  elif [ "$_restored" -gt 0 ]; then
-    MEM_APPLIED="已恢复系统默认"
-  else
-    MEM_APPLIED="保持系统默认"
-  fi
-  log "内存: ${MEM_APPLIED}"
-  return 0
 }
