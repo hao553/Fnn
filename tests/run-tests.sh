@@ -1611,19 +1611,19 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 # 平台探测缓存（v1.2.2 性能优化）：mode 等写操作写缓存，json 只读不写，detect 绕过缓存
 _pc="$SCHED_HOME/state/platform.cache"
-check_eq "平台缓存: mode 后生成" "2.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 后生成" "2.2.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 rm -f "$_pc"
 run json
 check_eq "平台缓存: json 只读不创建缓存" 0 "$([ -f "$_pc" ] && echo 1 || echo 0)"
 check_contains "平台缓存: 无缓存 json 仍识别 sm4375" '"id":"sm4375"' "$OUT"
 run mode normal
-check_eq "平台缓存: mode 写回缓存" "2.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 写回缓存" "2.2.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 printf '0.0.0|sm4375\n' > "$_pc"
 run json
 check_contains "平台缓存: 旧版本缓存失效重探测" '"id":"sm4375"' "$OUT"
 check_eq "平台缓存: json 不覆盖旧缓存" "0.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 run mode normal
-check_eq "平台缓存: mode 刷新失效缓存" "2.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 刷新失效缓存" "2.2.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 # 带应用规则时 json 同步反映
 run app set com.example.json gaming
 run json
@@ -1712,7 +1712,7 @@ _plat_check() { # 描述 machine 期望id [board_platform]
 }
 _plat_check "骁龙 410/412 (MSM8916)" "Qualcomm Technologies, Inc. MSM8916" "msm8916"
 _plat_check "骁龙 415 (MSM8929)" "Qualcomm Technologies, Inc. MSM8929" "msm8929"
-_plat_check "骁龙 415 按代号 msm8939" "Qualcomm Technologies, Inc. Unknown" "msm8929" "msm8939"
+_plat_check "骁龙 615/616 按代号 msm8939" "Qualcomm Technologies, Inc. Unknown" "msm8939" "msm8939"
 _plat_check "骁龙 425 (MSM8917)" "Qualcomm Technologies, Inc. MSM8917" "msm8917"
 _plat_check "骁龙 427 (MSM8920)" "Qualcomm Technologies, Inc. MSM8920" "msm8920"
 _plat_check "骁龙 429 (SDM429)" "Qualcomm Technologies, Inc. SDM429" "sdm429"
@@ -1774,6 +1774,49 @@ check_contains "Snapdragon 6 Gen 1 识别为 sm6450" "平台: sm6450 - " "$OUT"
 printf 'Qualcomm Technologies, Inc. Unknown\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
 OUT=$(MOCK_SOC_MODEL=UNKNOWN MOCK_BOARD_PLATFORM=parrot sh "$SCHED" detect 2>&1)
 check_not_contains "板级代号 parrot 不误判为 sm6450" "平台: sm6450 - " "$OUT"
+
+# ---- 13b-4. 骁龙 6 系经典数字型号识别（610–695，均按公开规格预填，未真机验证）----
+_plat_check "骁龙 610 (MSM8936)" "Qualcomm Technologies, Inc. MSM8936" "msm8936"
+_plat_check "骁龙 615/616 (MSM8939)" "Qualcomm Technologies, Inc. MSM8939" "msm8939"
+_plat_check "骁龙 617 (MSM8952)" "Qualcomm Technologies, Inc. MSM8952" "msm8952"
+_plat_check "骁龙 625/626 (MSM8953)" "Qualcomm Technologies, Inc. MSM8953" "msm8953"
+_plat_check "骁龙 630 (SDM630)" "Qualcomm Technologies, Inc. SDM630" "sdm630"
+_plat_check "骁龙 632 (SDM632)" "Qualcomm Technologies, Inc. SDM632" "sdm632"
+_plat_check "骁龙 636 (SDM636)" "Qualcomm Technologies, Inc. SDM636" "sdm636"
+_plat_check "骁龙 650 (MSM8956)" "Qualcomm Technologies, Inc. MSM8956" "msm8956"
+_plat_check "骁龙 652/653 (MSM8976)" "Qualcomm Technologies, Inc. MSM8976" "msm8976"
+_plat_check "骁龙 660 (SDM660)" "Qualcomm Technologies, Inc. SDM660" "sdm660"
+_plat_check "骁龙 665 (SM6125)" "Qualcomm Technologies, Inc. SM6125" "sm6125"
+_plat_check "骁龙 670 (SDM670)" "Qualcomm Technologies, Inc. SDM670" "sdm670"
+_plat_check "骁龙 675 (SM6150)" "Qualcomm Technologies, Inc. SM6150" "sm6150"
+_plat_check "骁龙 678 (SM6150-AC)" "Qualcomm Technologies, Inc. SM6150-AC" "sm6150-ac"
+_plat_check "骁龙 690 (SM6350)" "Qualcomm Technologies, Inc. SM6350" "sm6350"
+# 经典型号别名：662 / 680 / 685 / 695 与现有 6s 4G Gen 1 / 6s 4G Gen 2 / 6s Gen 3 同源
+for _pair in "Snapdragon 662|sm6115" "Snapdragon 680|sm6225" "Snapdragon 685|sm6225" "Snapdragon 695|sm6375"; do
+  _name=${_pair%%|*}; _exp=${_pair##*|}
+  printf 'Qualcomm Technologies, Inc. %s\n' "$_name" > "$SCHED_SYS_ROOT/devices/soc0/machine"
+  OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+  check_contains "$_name 识别为 $_exp" "平台: $_exp - " "$OUT"
+done
+# 防误判：678 不落到 675，675 不落到 678；msm8939 不落到 415
+printf 'Qualcomm Technologies, Inc. SM6150-AC\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "骁龙 678 识别为 sm6150-ac" "平台: sm6150-ac - " "$OUT"
+check_not_contains "骁龙 678 不误判为 sm6150" "平台: sm6150 - " "$OUT"
+printf 'Qualcomm Technologies, Inc. SM6150\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_not_contains "骁龙 675 不误判为 sm6150-ac" "平台: sm6150-ac - " "$OUT"
+printf 'Qualcomm Technologies, Inc. MSM8939\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_not_contains "MSM8939 不误判为 msm8929" "平台: msm8929 - " "$OUT"
+printf 'Qualcomm Technologies, Inc. MSM8976 Pro\n' > "$SCHED_SYS_ROOT/devices/soc0/machine"
+OUT=$(MOCK_SOC_MODEL=UNKNOWN sh "$SCHED" detect 2>&1)
+check_contains "骁龙 653 (MSM8976 Pro) 识别为 msm8976" "平台: msm8976 - " "$OUT"
+# 单集群 / 2+6 经典平台核心拓扑
+check_eq "msm8936 单集群 4 核" "4/0" "$(sh -c '. "$1/platforms/msm8936.sh"; echo "${CPU_LITTLE_CORES}/${CPU_BIG_CORES}"' _ "$ROOT")"
+check_eq "msm8953 单集群 8 核" "8/0" "$(sh -c '. "$1/platforms/msm8953.sh"; echo "${CPU_LITTLE_CORES}/${CPU_BIG_CORES}"' _ "$ROOT")"
+check_eq "msm8956 2+4 拓扑" "4/2" "$(sh -c '. "$1/platforms/msm8956.sh"; echo "${CPU_LITTLE_CORES}/${CPU_BIG_CORES}"' _ "$ROOT")"
+check_eq "sdm670 2+6 拓扑" "6/2" "$(sh -c '. "$1/platforms/sdm670.sh"; echo "${CPU_LITTLE_CORES}/${CPU_BIG_CORES}"' _ "$ROOT")"
 cp "$TMP/machine.bak" "$SCHED_SYS_ROOT/devices/soc0/machine"
 
 # ---- 13c. 单集群（无独立大核）与老 kgsl（无 devfreq）自动降级 ----
@@ -1998,14 +2041,14 @@ check_contains "WebUI 含英文模式标签" 'data-en="Performance mode"' "$_web
 check_contains "WebUI 含英文状态摘要" 'data-en="Status summary"' "$_web"
 check_contains "WebUI 含语言切换逻辑" 'function applyLang' "$_web"
 check_contains "WebUI 语言设置持久化" "fnn_lang" "$_web"
-check_contains "WebUI 反馈卡片版本已更新" 'Fnn v2.0.0' "$_web"
+check_contains "WebUI 反馈卡片版本已更新" 'Fnn v2.2.0' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.1.2" 'Fnn v1.1.2' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.2.0" 'Fnn v1.2.0' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.2.1" 'Fnn v1.2.1' "$_web"
-check_contains "README 标注 v2.0.0" 'v2.0.0' "$(cat "$ROOT/README.md")"
-check_contains "README_EN 标注 v2.0.0" 'v2.0.0' "$(cat "$ROOT/README_EN.md")"
-check_contains "module.prop 版本 v2.0.0" 'version=v2.0.0' "$_prop"
-check_contains "module.prop versionCode 30" 'versionCode=30' "$_prop"
+check_contains "README 标注 v2.2.0" 'v2.2.0' "$(cat "$ROOT/README.md")"
+check_contains "README_EN 标注 v2.2.0" 'v2.2.0' "$(cat "$ROOT/README_EN.md")"
+check_contains "module.prop 版本 v2.2.0" 'version=v2.2.0' "$_prop"
+check_contains "module.prop versionCode 31" 'versionCode=31' "$_prop"
 
 # ---- 17b. v1.2.1 内置线程调度开关静态检查 ----
 check_contains "WebUI 含内置线程调度开关" 'id="thread-switch"' "$_web"
@@ -2042,7 +2085,7 @@ check_contains "sched 帮助含 app nothread" 'nothread <包名> on|off' "$(cat 
 # ---- 17d. v1.2.2 两级分级 / 未知观察 / 短窗尖峰 / GPU 490MHz 静态检查 ----
 check_contains "v1.2.2 WebUI 两级分级说明" '两级分级' "$_web"
 check_contains "v1.2.2 WebUI 500ms 短窗尖峰说明" '500ms 短窗尖峰' "$_web"
-check_contains "v1.2.2 WebUI 反馈版本" 'Fnn v2.0.0' "$_web"
+check_contains "v1.2.2 WebUI 反馈版本" 'Fnn v2.2.0' "$_web"
 check_contains "v1.2.2 threads.sh 短窗采样函数" 'thread_sample_window()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
 check_contains "v1.2.2 threads.sh 未知观察函数" 'thread_observe_unknown()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
 check_contains "v1.2.2 threads.sh 小核前台掩码" 'THREAD_MASK_LITTLE_FG=' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
@@ -2126,7 +2169,7 @@ check_contains "无扩展: json thread=null" '"thread":null' "$OUT"
 check_contains "无扩展: json mem=null" '"mem":null' "$OUT"
 check_contains "无扩展: json extensions 空" '"extensions":[]' "$OUT"
 if command -v python3 >/dev/null 2>&1; then
-  _ne_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ext_api"]==1 and d["thread"] is None and d["mem"] is None and d["extensions"]==[] and d["version"]=="2.0.0"; print("ok")' 2>/dev/null)
+  _ne_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ext_api"]==1 and d["thread"] is None and d["mem"] is None and d["extensions"]==[] and d["version"]=="2.2.0"; print("ok")' 2>/dev/null)
   check_eq "无扩展: json 可解析且字段正确" ok "$_ne_ok"
 fi
 run_noext thread
@@ -2146,19 +2189,19 @@ check_contains "无扩展: status 显示扩展未安装" "扩展: 未安装" "$O
 run_noext detect
 check_contains "无扩展: detect 线程扩展未安装" "线程扩展: 未安装" "$OUT"
 run version
-check_contains "核心版本 2.0.0" "Fnn 2.0.0" "$OUT"
+check_contains "核心版本 2.2.0" "Fnn 2.2.0" "$OUT"
 
 # 18b 扩展自描述 / 列表 / 校验
 run ext api --json
 check_eq "ext api --json 退出码" 0 "$LAST_RC"
 if command -v python3 >/dev/null 2>&1; then
-  _api_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["api"]==1 and d["core"]=="2.0.0" and "ext_apply" in d["required_functions"] and "ext_restore" in d["required_functions"] and "ext_interval" in d["optional_functions"]; print("ok")' 2>/dev/null)
+  _api_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["api"]==1 and d["core"]=="2.2.0" and "ext_apply" in d["required_functions"] and "ext_restore" in d["required_functions"] and "ext_interval" in d["optional_functions"]; print("ok")' 2>/dev/null)
   check_eq "ext api --json 字段正确" ok "$_api_ok"
 fi
 check_contains "ext api --json 列出 kind thread" '"kinds":["thread","mem"]' "$OUT"
 run ext list
 check_eq "ext list 退出码" 0 "$LAST_RC"
-check_contains "ext list 显示 core 2.0.0 / EXT_API=1" "核心 2.0.0 · 接口 EXT_API=1" "$OUT"
+check_contains "ext list 显示 core 2.2.0 / EXT_API=1" "核心 2.2.0 · 接口 EXT_API=1" "$OUT"
 check_contains "ext list 列出 thread" "thread  " "$OUT"
 check_contains "ext list 列出 mem" "mem  " "$OUT"
 check_contains "ext list 标记兼容" "[兼容]" "$OUT"

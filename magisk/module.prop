@@ -1,6 +1,6 @@
 id=perf-sched
 name=Fnn 调度模块
-version=v2.0.0
-versionCode=30
+version=v2.2.0
+versionCode=31
 author=hao553
-description=Fnn · 性能调度 v2.0（核心 + 扩展模块）：核心内置 CPU/GPU 调频、刷新率、触控采样率、应用独立模式（扫描用户应用 + 应用名 + 点选模式）、四模式（normal/gaming/benchmark/powersave）、守护进程、内置 WebUI（简体中文/English）与开放扩展接口（EXT_API=1）；线程调度与内存优化拆为两个纯扩展包 Fnn 线程模块 1.0 / Fnn 内存优化模块 1.0（不占模块列表，在核心 WebUI「扩展模块」卡片填入扩展 zip 路径点添加，或用 sched ext install 安装；未安装时核心照常工作，sched thread/compile/mem 提示安装）；线程策略与 v1.2.2 一致（两级分级：小核簇 vs 共享大核池、关键线程即时共享、未知 2s 观察、500ms 短窗尖峰、Unity 特征、自动识别着色器编译窗口、默认关闭、按应用 nothread）；内存为四模式轻量 vm 参数（normal/powersave 保持系统默认）；已真机验证骁龙 4 Gen 1（SM4375），覆盖骁龙 4 系 410 及以上与骁龙 6 系全部带 Gen 型号（其余未真机验证）；纯内置调度不依赖 fas-rs / Uperf / Scene；反馈：861741279@qq.com
+description=Fnn · 性能调度 v2.2（核心 + 扩展模块）：核心内置 CPU/GPU 调频、刷新率、触控采样率、应用独立模式（扫描用户应用 + 应用名 + 点选模式）、四模式（normal/gaming/benchmark/powersave）、守护进程、内置 WebUI（简体中文/English）与开放扩展接口（EXT_API=1）；线程调度与内存优化拆为两个纯扩展包 Fnn 线程模块 1.0 / Fnn 内存优化模块 1.0（不占模块列表，在核心 WebUI「扩展模块」卡片填入扩展 zip 路径点添加，或用 sched ext install 安装；未安装时核心照常工作，sched thread/compile/mem 提示安装）；线程策略与 v1.2.2 一致（两级分级：小核簇 vs 共享大核池、关键线程即时共享、未知 2s 观察、500ms 短窗尖峰、Unity 特征、自动识别着色器编译窗口、默认关闭、按应用 nothread）；内存为四模式轻量 vm 参数（normal/powersave 保持系统默认）；已真机验证骁龙 4 Gen 1（SM4375），覆盖骁龙 4 系 410 及以上、骁龙 6 系全部带 Gen 型号与 610 起经典数字型号（其余未真机验证）；纯内置调度不依赖 fas-rs / Uperf / Scene；反馈：861741279@qq.com

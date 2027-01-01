@@ -7,8 +7,8 @@
 #   其他：28nm，2015 年；少见型号（如联想 Vibe K5）
 
 #   存储 / 屏幕：视机型而定（刷新率模式列表运行时从 dumpsys 解析，不写死）
-#   注意：板级平台代号 msm8939 与 6 系骁龙 615/616 共用，415 整机可能上报 msm8939；
-#   若 615/616 设备被识别成此平台，请反馈。
+#   注意：板级平台代号 msm8939 与骁龙 615/616 共用，415 整机可能上报 msm8939；
+#   该代号现在优先落到 msm8939.sh（615/616 更常见），415 只有明确上报 MSM8929 / SD415 时才用本文件。
 #
 # 本文件只描述“硬件长什么样、节点在哪”，所有模式参数都在 profiles/*.conf 里；
 # 内置 CPU / GPU 参数均为百分比，自动按真机频点表缩放，不写死频率。
@@ -17,7 +17,7 @@
 PLATFORM_ID="msm8929"
 PLATFORM_NAME="Qualcomm Snapdragon 415 (MSM8929)（未真机验证）"
 # 用于匹配 ro.soc.model / ro.board.platform / 设备树 model 等（扩展正则，忽略大小写）
-PLATFORM_MATCH="msm8929|msm8939|snapdragon 415|sd415"
+PLATFORM_MATCH="msm8929|snapdragon 415|sd415"
 
 CPU_LITTLE_CORES=4
 CPU_BIG_CORES=4

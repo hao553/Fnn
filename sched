@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Fnn（前身 perf-sched）—— 安卓用户态调度模块（v2.0：核心 + 扩展模块）
+# Fnn（前身 perf-sched）—— 安卓用户态调度模块（v2.2：核心 + 扩展模块）
 # 核心负责：CPU / GPU / 刷新率 / 触控 / 应用独立模式 / 守护进程 / WebUI / 扩展接口
 # 线程调度与内存优化是可选扩展（Fnn 线程模块 / Fnn 内存优化模块），通过 sched ext install 安装；
 # 核心自动识别并入，模块列表只显示 Fnn 一个。
@@ -23,7 +23,7 @@ export SCHED_ROOT
 
 usage() {
   cat <<'USAGE'
-Fnn（前身 perf-sched）—— 安卓性能调度模块（v2.0 核心 + 扩展）
+Fnn（前身 perf-sched）—— 安卓性能调度模块（v2.2 核心 + 扩展）
 核心内置：CPU / GPU 调频、刷新率、触控采样率、应用独立模式、守护进程、WebUI 与扩展接口；
 线程调度（Fnn 线程模块）与内存优化（Fnn 内存优化模块）为两个纯扩展包（不占模块列表）：
   - 在核心 WebUI「扩展模块」卡片填入扩展 zip 完整路径并点「添加扩展」，或

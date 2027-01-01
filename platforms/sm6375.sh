@@ -18,7 +18,7 @@
 PLATFORM_ID="sm6375"
 PLATFORM_NAME="Qualcomm Snapdragon 6s Gen 3 (SM6375，未真机验证)"
 # 用于匹配 ro.soc.model / ro.board.platform / 设备树 model 等（扩展正则，忽略大小写）
-PLATFORM_MATCH="sm6375|sd6sgen3|(^|[^0-9a-z])6s gen 3"
+PLATFORM_MATCH="sm6375|sd6sgen3|sd695|snapdragon 695|(^|[^0-9a-z])6s gen 3"
 
 CPU_LITTLE_CORES=6
 CPU_BIG_CORES=2

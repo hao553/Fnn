@@ -1,8 +1,8 @@
 #!/system/bin/sh
 # Magisk 安装钩子（由 Magisk 在刷入时执行）
 
-ui_print "- Fnn 调度模块 v2.0（核心）：CPU/GPU 调频、刷新率、触控、应用独立模式、扩展接口"
-ui_print "- 已真机验证骁龙 4 Gen 1 / SM4375；覆盖骁龙 4 系 410 及以上与骁龙 6 系全部带 Gen 型号（其余未真机验证）"
+ui_print "- Fnn 调度模块 v2.2（核心）：CPU/GPU 调频、刷新率、触控、应用独立模式、扩展接口"
+ui_print "- 已真机验证骁龙 4 Gen 1 / SM4375；覆盖骁龙 4 系 410 及以上、骁龙 6 系全部带 Gen 型号与 610 起经典数字型号（其余未真机验证）"
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 # webroot 的权限与 SELinux 上下文由 KernelSU / APatch 安装时自动设置

@@ -19,7 +19,7 @@
 PLATFORM_ID="sm6115"
 PLATFORM_NAME="Qualcomm Snapdragon 6s 4G Gen 1 (SM6115-AC，未真机验证)"
 # 用于匹配 ro.soc.model / ro.board.platform / 设备树 model 等（扩展正则，忽略大小写）
-PLATFORM_MATCH="sm6115|sd6sgen1|6s 4g gen 1|(^|[^0-9a-z])6s gen 1"
+PLATFORM_MATCH="sm6115|sd6sgen1|sd662|snapdragon 662|6s 4g gen 1|(^|[^0-9a-z])6s gen 1"
 
 CPU_LITTLE_CORES=4
 CPU_BIG_CORES=4
