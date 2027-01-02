@@ -1107,6 +1107,22 @@ run mode normal
 teardown_auto_proc
 unset THREAD_NOW
 
+# 2f-7b thread_active 字段完整性：自定义 sustain / cooldown 必须落盘（防 printf 少占位符导致格式复用）
+_ta_out=$(SCHED_EXT_DIR="$SCHED_EXT_DIR" SCHED_HOME="$SCHED_HOME" SCHED_ROOT="$ROOT" sh -c '
+  . "$SCHED_ROOT/lib/common.sh"; . "$SCHED_ROOT/lib/cpu.sh"; . "$SCHED_ROOT/lib/app.sh"; . "$SCHED_ROOT/lib/ext.sh"
+  EXT_ID=thread; EXT_DIR="$SCHED_ROOT/ext/thread"; . "$SCHED_ROOT/ext/thread/ext.sh"
+  ensure_dirs; thread_ext_dirs
+  THREAD_ACTIVE_MODE=auto; THREAD_ACTIVE_RULES="-"
+  THREAD_ACTIVE_COMPILE_SUSTAIN=4; THREAD_ACTIVE_COMPILE_COOLDOWN=23
+  STATE_THREAD_ACTIVE="$SCHED_HOME/.ta_unit"
+  thread_active_write
+  cat "$STATE_THREAD_ACTIVE"
+' 2>/dev/null)
+check_eq "thread_active: 字段数完整(31)" 31 "$(printf '%s' "$_ta_out" | awk -F'|' '{print NF}')"
+check_eq "thread_active: 自定义 sustain 落盘" 4 "$(printf '%s' "$_ta_out" | awk -F'|' '{print $30}')"
+check_eq "thread_active: 自定义 cooldown 落盘" 23 "$(printf '%s' "$_ta_out" | awk -F'|' '{print $31}')"
+rm -f "$SCHED_HOME/.ta_unit" "$SCHED_HOME/.ta_unit.tmp"
+
 # 2f-8 tid 复用不继承旧观察（同 shell 进程内连续多轮，模拟 daemon 常驻；直接调用线程函数）
 setup_auto_proc; mock_total 500000
 export THREAD_NOW=1700004000
@@ -1611,19 +1627,19 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 # 平台探测缓存（v1.2.2 性能优化）：mode 等写操作写缓存，json 只读不写，detect 绕过缓存
 _pc="$SCHED_HOME/state/platform.cache"
-check_eq "平台缓存: mode 后生成" "2.2.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 后生成" "2.2.1|sm4375" "$(cat "$_pc" 2>/dev/null)"
 rm -f "$_pc"
 run json
 check_eq "平台缓存: json 只读不创建缓存" 0 "$([ -f "$_pc" ] && echo 1 || echo 0)"
 check_contains "平台缓存: 无缓存 json 仍识别 sm4375" '"id":"sm4375"' "$OUT"
 run mode normal
-check_eq "平台缓存: mode 写回缓存" "2.2.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 写回缓存" "2.2.1|sm4375" "$(cat "$_pc" 2>/dev/null)"
 printf '0.0.0|sm4375\n' > "$_pc"
 run json
 check_contains "平台缓存: 旧版本缓存失效重探测" '"id":"sm4375"' "$OUT"
 check_eq "平台缓存: json 不覆盖旧缓存" "0.0.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
 run mode normal
-check_eq "平台缓存: mode 刷新失效缓存" "2.2.0|sm4375" "$(cat "$_pc" 2>/dev/null)"
+check_eq "平台缓存: mode 刷新失效缓存" "2.2.1|sm4375" "$(cat "$_pc" 2>/dev/null)"
 # 带应用规则时 json 同步反映
 run app set com.example.json gaming
 run json
@@ -2041,14 +2057,14 @@ check_contains "WebUI 含英文模式标签" 'data-en="Performance mode"' "$_web
 check_contains "WebUI 含英文状态摘要" 'data-en="Status summary"' "$_web"
 check_contains "WebUI 含语言切换逻辑" 'function applyLang' "$_web"
 check_contains "WebUI 语言设置持久化" "fnn_lang" "$_web"
-check_contains "WebUI 反馈卡片版本已更新" 'Fnn v2.2.0' "$_web"
+check_contains "WebUI 反馈卡片版本已更新" 'Fnn v2.2.1' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.1.2" 'Fnn v1.1.2' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.2.0" 'Fnn v1.2.0' "$_web"
 check_not_contains "WebUI 无旧版本号 v1.2.1" 'Fnn v1.2.1' "$_web"
-check_contains "README 标注 v2.2.0" 'v2.2.0' "$(cat "$ROOT/README.md")"
-check_contains "README_EN 标注 v2.2.0" 'v2.2.0' "$(cat "$ROOT/README_EN.md")"
-check_contains "module.prop 版本 v2.2.0" 'version=v2.2.0' "$_prop"
-check_contains "module.prop versionCode 31" 'versionCode=31' "$_prop"
+check_contains "README 标注 v2.2.1" 'v2.2.1' "$(cat "$ROOT/README.md")"
+check_contains "README_EN 标注 v2.2.1" 'v2.2.1' "$(cat "$ROOT/README_EN.md")"
+check_contains "module.prop 版本 v2.2.1" 'version=v2.2.1' "$_prop"
+check_contains "module.prop versionCode 32" 'versionCode=32' "$_prop"
 
 # ---- 17b. v1.2.1 内置线程调度开关静态检查 ----
 check_contains "WebUI 含内置线程调度开关" 'id="thread-switch"' "$_web"
@@ -2085,7 +2101,7 @@ check_contains "sched 帮助含 app nothread" 'nothread <包名> on|off' "$(cat 
 # ---- 17d. v1.2.2 两级分级 / 未知观察 / 短窗尖峰 / GPU 490MHz 静态检查 ----
 check_contains "v1.2.2 WebUI 两级分级说明" '两级分级' "$_web"
 check_contains "v1.2.2 WebUI 500ms 短窗尖峰说明" '500ms 短窗尖峰' "$_web"
-check_contains "v1.2.2 WebUI 反馈版本" 'Fnn v2.2.0' "$_web"
+check_contains "v1.2.2 WebUI 反馈版本" 'Fnn v2.2.1' "$_web"
 check_contains "v1.2.2 threads.sh 短窗采样函数" 'thread_sample_window()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
 check_contains "v1.2.2 threads.sh 未知观察函数" 'thread_observe_unknown()' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
 check_contains "v1.2.2 threads.sh 小核前台掩码" 'THREAD_MASK_LITTLE_FG=' "$(cat "$ROOT/ext/thread/lib/threads.sh")"
@@ -2169,7 +2185,7 @@ check_contains "无扩展: json thread=null" '"thread":null' "$OUT"
 check_contains "无扩展: json mem=null" '"mem":null' "$OUT"
 check_contains "无扩展: json extensions 空" '"extensions":[]' "$OUT"
 if command -v python3 >/dev/null 2>&1; then
-  _ne_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ext_api"]==1 and d["thread"] is None and d["mem"] is None and d["extensions"]==[] and d["version"]=="2.2.0"; print("ok")' 2>/dev/null)
+  _ne_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ext_api"]==1 and d["thread"] is None and d["mem"] is None and d["extensions"]==[] and d["version"]=="2.2.1"; print("ok")' 2>/dev/null)
   check_eq "无扩展: json 可解析且字段正确" ok "$_ne_ok"
 fi
 run_noext thread
@@ -2189,19 +2205,19 @@ check_contains "无扩展: status 显示扩展未安装" "扩展: 未安装" "$O
 run_noext detect
 check_contains "无扩展: detect 线程扩展未安装" "线程扩展: 未安装" "$OUT"
 run version
-check_contains "核心版本 2.2.0" "Fnn 2.2.0" "$OUT"
+check_contains "核心版本 2.2.1" "Fnn 2.2.1" "$OUT"
 
 # 18b 扩展自描述 / 列表 / 校验
 run ext api --json
 check_eq "ext api --json 退出码" 0 "$LAST_RC"
 if command -v python3 >/dev/null 2>&1; then
-  _api_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["api"]==1 and d["core"]=="2.2.0" and "ext_apply" in d["required_functions"] and "ext_restore" in d["required_functions"] and "ext_interval" in d["optional_functions"]; print("ok")' 2>/dev/null)
+  _api_ok=$(printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["api"]==1 and d["core"]=="2.2.1" and "ext_apply" in d["required_functions"] and "ext_restore" in d["required_functions"] and "ext_interval" in d["optional_functions"]; print("ok")' 2>/dev/null)
   check_eq "ext api --json 字段正确" ok "$_api_ok"
 fi
 check_contains "ext api --json 列出 kind thread" '"kinds":["thread","mem"]' "$OUT"
 run ext list
 check_eq "ext list 退出码" 0 "$LAST_RC"
-check_contains "ext list 显示 core 2.2.0 / EXT_API=1" "核心 2.2.0 · 接口 EXT_API=1" "$OUT"
+check_contains "ext list 显示 core 2.2.1 / EXT_API=1" "核心 2.2.1 · 接口 EXT_API=1" "$OUT"
 check_contains "ext list 列出 thread" "thread  " "$OUT"
 check_contains "ext list 列出 mem" "mem  " "$OUT"
 check_contains "ext list 标记兼容" "[兼容]" "$OUT"
@@ -2459,6 +2475,14 @@ if command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
   check_contains "WebUI 线程缺失提示指向扩展模块卡片" "扩展模块" "$_web"
   check_contains "WebUI 内存缺失提示指向扩展模块卡片" "扩展模块" "$_web"
   check_contains "WebUI 卡片标题扩展模块" 'data-en="Extension modules"' "$_web"
+  check_contains "WebUI 文件选择按钮" 'id="ext-pick"' "$_web"
+  check_contains "WebUI 隐藏文件输入框" 'type="file" id="ext-file"' "$_web"
+  check_contains "WebUI 文件选择处理" "function pickExtFile()" "$_web"
+  check_contains "WebUI 读取文件转 base64" "function bufferToBase64" "$_web"
+  check_contains "WebUI 暂存并安装扩展" "async function installExtFile" "$_web"
+  check_contains "WebUI 临时 zip 路径" "/data/local/tmp/fnn-ext-" "$_web"
+  check_contains "WebUI base64 解码" "base64 -d" "$_web"
+  check_contains "WebUI 选择 zip 英文文案" 'data-en="Choose zip file"' "$_web"
 
   # 19d2 UI 调整：显示并入调度，新增第 4 个「我的」页签
   check_not_contains "WebUI 显示页已并入调度" 'id="page-display"' "$_web"

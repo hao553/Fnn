@@ -424,7 +424,7 @@ function mode_json(mode, label,   s) {
 
 
 # ---------------- 线程规则 ----------------
-function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied, cr, trimline, mode, target, sf, parts, np, cf, cl, cparts, cp) {
+function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, applied, mode, target, sf, parts, np, cf, cl, cparts, cp) {
   marker = ENVIRON["PS_THREAD_ACTIVE"]
   rf = ""; mode = ""; target = ""
   if (marker != "") {

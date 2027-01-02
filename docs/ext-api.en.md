@@ -15,7 +15,7 @@ Extensions are distributed as **plain extension packages** (official `Fnn-ext-<i
 `tools/build-ext.sh`):
 - The zip root is `ext.conf` / `ext.sh` / `lib/` / `profiles/` with **no `module.prop`**; it is not flashed as a
   standalone module and adds no entry to the module list;
-- Install: in the Fnn core WebUI **Extension modules** card, enter the full zip path and tap **Add extension**
+- Install: in the Fnn core WebUI **Extension modules** card, tap **Choose zip file** to pick the zip (or enter its path and tap **Add extension**)
   (which runs `sched ext install <zip>`), or run `sched ext install <zip|dir>` in a root terminal; the core installs
   into `/data/adb/fnn-ext/<id>/` and the module list still shows only Fnn;
 - The core scans the extension directory on every mode switch, daemon poll and WebUI read and calls extension hooks,
@@ -135,7 +135,7 @@ sched ext check ./fnn-ext-myext
 # 4) Package as a plain extension zip (optional; just zip the directory)
 cd ./fnn-ext-myext && zip -r ../Fnn-ext-myext-v1.0.0.zip . && cd ..
 #    Official extensions use tools/build-ext.sh <id> (root ext.conf / ext.sh / lib / profiles)
-# 5) Install / inspect / debug / remove (or add the zip path from the core WebUI Extension modules card)
+# 5) Install / inspect / debug / remove (or pick the zip in the core WebUI Extension modules card)
 sched ext install ./Fnn-ext-myext-v1.0.0.zip
 sched ext list
 sched ext api --json

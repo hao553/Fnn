@@ -55,7 +55,7 @@ touch_override() {
 }
 
 kill_bench_timer() {
-  local _tp _p
+  local _p
   if [ -f "$STATE_BENCH_TIMER_PID" ]; then
     for _p in $(cat "$STATE_BENCH_TIMER_PID" 2>/dev/null); do
       kill "$_p" 2>/dev/null
@@ -154,7 +154,7 @@ apply_mode() {
 
 # 从 sysfs 现场重读并生成摘要
 write_summary() {
-  local _mode=$1 _out _p _gov _min _max _d _cs
+  local _mode=$1 _out _p _gov _min _max _cs
 
   detect_cpu_clusters >/dev/null 2>&1
   find_gpu >/dev/null 2>&1
@@ -344,7 +344,7 @@ cmd_refresh() { cmd_override refresh "${1:-}"; }
 cmd_touch() { cmd_override touch "${1:-}"; }
 
 cmd_mem() {
-  local _t _a _gb _v _z _k
+  local _t _a _gb _v _z
   ensure_dirs || return 1
   if ext_kind_installed mem; then
     ext_dispatch_cmd mem mem "$@"
@@ -424,7 +424,7 @@ cmd_status() {
 }
 
 cmd_detect() {
-  local _d _m _i _f _found _p _path _hot _def _g _tf
+  local _d _m _i _f _found _p _path _hot _def _tf
 
   # 诊断命令：绕过平台探测缓存，始终按当前硬件重新匹配
   SCHED_PLATFORM_NOCACHE=1 load_platform

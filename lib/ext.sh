@@ -297,13 +297,6 @@ ext_interval_all() {
   printf '%s' "$_min"
 }
 
-# 某类扩展的 JSON（未安装输出空，调用方转成 null）
-ext_json_kind() {
-  local _id
-  _id=$(ext_find_kind "$1") || return 1
-  ext_call "$_id" json
-}
-
 # 命令转发：sched thread / compile → thread 扩展；sched mem → mem 扩展
 ext_dispatch_cmd() {
   local _kind=$1 _id _label
@@ -616,7 +609,6 @@ ext_apply() {
 
 # 守护进程轮询（默认 2 秒一轮；可用 ext_interval 请求更快间隔）
 ext_poll() {
-  local _force=${1:-0}
   return 0
 }
 
@@ -664,7 +656,6 @@ ext_restore() {
 
 # 应用切换通知：enter / leave / nothread / target-change
 ext_on_app_change() {
-  local _event=${1:-} _pkg=${2:-} _mode=${3:-}
   return 0
 }
 EOF
@@ -742,7 +733,7 @@ _ext_list() {
 }
 
 cmd_ext() {
-  local _sub=${1:-list} _arg=${2:-}
+  local _sub=${1:-list}
   [ $# -gt 0 ] && shift
   ensure_dirs || return 1
   case "$_sub" in

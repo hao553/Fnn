@@ -1,8 +1,8 @@
 #!/bin/sh
 # 打包 Fnn 纯扩展 zip（不含 module.prop，不作为独立模块刷入）
 #   - 扩展 zip 根目录直接是 ext.conf / ext.sh / lib/ / profiles/
-#   - 安装方式：在核心 WebUI「扩展模块」卡片填入 zip 路径并点「添加扩展」，
-#     或 root 终端执行 sched ext install <zip>（核心只复制扩展负载）
+#   - 安装方式：在核心 WebUI「扩展模块」卡片点「选择 zip 文件」从文件管理器选包
+#     （或填入路径后点「添加扩展」），或 root 终端执行 sched ext install <zip>
 #   - 不注册 Magisk 模块，模块列表始终只有 Fnn 核心一个
 # 用法: sh tools/build-ext.sh <thread|mem|ext目录名>   →  dist/Fnn-ext-<id>-v<ver>.zip
 set -e

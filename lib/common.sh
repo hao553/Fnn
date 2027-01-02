@@ -9,7 +9,7 @@
 #   SCHED_SDCARD        外置存储根（默认 /sdcard）
 #   SCHED_MODULES_DIR   Magisk 模块目录（默认 /data/adb/modules）
 
-SCHED_VERSION="2.2.0"
+SCHED_VERSION="2.2.1"
 
 SCHED_HOME="${SCHED_HOME:-/data/adb/perf-sched}"
 SCHED_SYS="${SCHED_SYS_ROOT:-/sys}"

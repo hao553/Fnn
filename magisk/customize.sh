@@ -12,7 +12,7 @@ set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 
 ui_print "- 线程调度与内存优化为两个纯扩展包（Fnn 线程模块 1.0 / Fnn 内存优化模块 1.0），不占模块列表："
-ui_print "    在 WebUI「扩展模块」卡片填入扩展 zip 完整路径并点「添加扩展」即可安装"
+ui_print "    在 WebUI「扩展模块」卡片点「选择 zip 文件」选中扩展包即可安装（也可填路径）"
 ui_print "    或终端执行: sh $MODPATH/sched ext install <Fnn-ext-thread-v1.0.0.zip>"
 ui_print "                sh $MODPATH/sched ext install <Fnn-ext-mem-v1.0.0.zip>"
 ui_print "    查看扩展/接口: sh $MODPATH/sched ext list ; sh $MODPATH/sched ext api"

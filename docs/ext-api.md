@@ -11,7 +11,7 @@ Fnn v2.0 起，线程调度与内存优化不再是核心内置代码，而是�
 
 扩展包为**纯扩展包**（官方 `tools/build-ext.sh` 生成的 `Fnn-ext-<id>-v<ver>.zip`）：
 - zip 根目录直接是 `ext.conf` / `ext.sh` / `lib/` / `profiles/`，**不含 `module.prop`**，不作为独立模块刷入、不占模块列表；
-- 安装方式：在 Fnn 核心 WebUI 的「扩展模块」卡片填入扩展 zip 完整路径并点「添加扩展」（底层执行 `sched ext install <zip>`），
+- 安装方式：在 Fnn 核心 WebUI 的「扩展模块」卡片点「选择 zip 文件」从系统文件管理器选包（或填入完整路径后点「添加扩展」，底层执行 `sched ext install <zip>`），
   或在 root 终端执行 `sched ext install <zip|目录>`；核心把扩展装进 `/data/adb/fnn-ext/<id>/`，模块列表始终只显示 Fnn 一个；
 - 核心在切模式 / 守护轮询 / WebUI 读取时自动扫描扩展目录并调用扩展钩子，不需要重启；
 - 卸载：`sched ext remove <id>`（先调用 `ext_restore` 恢复基线，再删除代码/配置/状态）；
@@ -120,7 +120,7 @@ sched ext check ./fnn-ext-myext
 # 4) 打包为纯扩展包（可选，直接 zip 目录）
 cd ./fnn-ext-myext && zip -r ../Fnn-ext-myext-v1.0.0.zip . && cd ..
 #    官方扩展用 tools/build-ext.sh <id> 打纯扩展包（顶层 ext.conf / ext.sh / lib / profiles）
-# 5) 安装 / 查看 / 调试 / 卸载（也可在核心 WebUI「扩展模块」卡片填入 zip 路径添加）
+# 5) 安装 / 查看 / 调试 / 卸载（也可在核心 WebUI「扩展模块」卡片选 zip 文件添加）
 sched ext install ./Fnn-ext-myext-v1.0.0.zip
 sched ext list
 sched ext api --json

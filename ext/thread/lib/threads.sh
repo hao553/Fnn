@@ -533,7 +533,7 @@ thread_active_write() {
   local _rules=${THREAD_ACTIVE_RULES:-}
   [ -n "$_rules" ] || _rules="-"
   if [ "${THREAD_ACTIVE_MODE:-rules}" = "auto" ]; then
-    printf 'auto|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$_rules" \
+    printf 'auto|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$_rules" \
       "${THREAD_ACTIVE_TOP:-2}" "${THREAD_ACTIVE_PCT:-5}" "${THREAD_ACTIVE_CONFIRM:-1}" "${THREAD_ACTIVE_GUARD:-1}" \
       "${THREAD_ACTIVE_DYN_WIN:-3}" "${THREAD_ACTIVE_DYN_WIN_PCT:-25}" "${THREAD_ACTIVE_DYN_AVG_PCT:-35}" \
       "${THREAD_ACTIVE_MIGRATE:-3}" "${THREAD_ACTIVE_DYN_DOWN_PCT:-10}" "${THREAD_ACTIVE_DYN_DOWN_WIN:-2}" \
@@ -847,14 +847,14 @@ thread_detect_unity_pids() {
 #   LOW: GC/音频/反作弊/系统线程（只落小核：不 kill / 不改 nice / 不迁 cgroup）
 thread_role() {
   case "${1:-}" in
-    MAIN_THREAD|*MainThread*|*UnityMain*|GameThread|*GameThread*)
+    MAIN_THREAD|*MainThread*|*UnityMain*|*GameThread*)
       TH_ROLE=MAIN ;;
     Render*|*RenderThread*|RHI*|*RHIThread*|*UnityGfxDeviceW*|GLThread*|Vulkan*|Gfx*|*GfxDevice*)
       TH_ROLE=RENDER ;;
     *Worker*|*Pool*|*Job.Worker*|*TaskGraph*|*Loading*|Loader*|*Async*|*Download*|IO*|*IOThread*|*FMOD*|*Choreograph*)
       TH_ROLE=WORK ;;
-    HeapTaskDaemon|*HeapTaskDaemon*|*"Jit thread pool"*|*"GC Thread"*|*Finalizer*|*ReferenceQueue*|\
-    AudioTrack*|*AudioTrack*|FastMixer*|AudioOut*|AAudio*|AGC*|binder*|*binder*|Bugly*|*Bugly*)
+    *HeapTaskDaemon*|*"Jit thread pool"*|*"GC Thread"*|*Finalizer*|*ReferenceQueue*|\
+    *AudioTrack*|FastMixer*|AudioOut*|AAudio*|AGC*|*binder*|*Bugly*)
       TH_ROLE=LOW ;;
     *)
       TH_ROLE=UNKNOWN ;;
@@ -1088,17 +1088,27 @@ thread_compile_auto_try() {
   return 0
 }
 
+# 释放全部绑定并清理本轮运行状态（无目标 / 按应用不接管时复用）
+thread_auto_clear_runtime() {
+  thread_release_all
+  rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
+        "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp"
+  thread_compile_drop
+  rm -f "$STATE_THREAD_COMPILE_AUTO" "$STATE_THREAD_COMPILE_AUTO.tmp" \
+        "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
+}
+
 thread_auto_cycle() {
   local _force=${1:-0} _pid _pkg _td _tid _comm _ticks _i _raw _ct
   local _target="" _prev_total=0 _prev_target="" _prev_ts=0 _cur_total=0 _now=0 _dtotal=0
   local _tchanged=0 _fail=0
   local _tmp_applied="$STATE_THREAD_APPLIED.tmp" _tmp_sample="$STATE_THREAD_SAMPLE.tmp" _tmp_obs="$STATE_THREAD_OBS.tmp"
   local _seen="" _live=0 _had_old=0
-  local _reserved="" _free="" _c="" _m="" _w=""
+  local _reserved="" _c="" _m="" _w=""
   local _cur_main="" _cur_main_s=-1 _cur_render="" _cur_render_s=-1
   local _role _cg _pcomm _app _rm _rest _prev_ticks _prev_sm _newbig _oldbig
   local _ddp _ddw _dmig _dmax _spk_pct _spk_win _spk_wake _spk _peak _wake _gone
-  local _keep_list _keep_n _cand_ids _slots _best _best_s _score _cand _new _s
+  local _keep_list _keep_n _cand_ids _slots _best _best_s _score _new _s
   local _obs_list _spike_list _or _ov _oc _defw _ms _avg
   local _compile_on=0 _cpkg="" _cstart=0 _cuntil=0 _clow=0 _csum=0 _cexit_cores=1 _cexit_win=5
   local _csrc="manual" _cp_hint_busy=0 _cp_hint_pct=25
@@ -1112,22 +1122,12 @@ thread_auto_cycle() {
 
   # 按应用「不接管线程」：该应用在前台时释放全部绑定，线程交还系统默认调度，不写 affinity
   if [ -n "$_target" ] && type app_thread_is_nothread >/dev/null 2>&1 && app_thread_is_nothread "$_target"; then
-    thread_release_all
-    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
-          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp"
-    thread_compile_drop
-    rm -f "$STATE_THREAD_COMPILE_AUTO" "$STATE_THREAD_COMPILE_AUTO.tmp" \
-          "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
+    thread_auto_clear_runtime
     return 0
   fi
 
   if [ -z "$_target" ] || [ -z "$TH_PIDS" ]; then
-    thread_release_all
-    rm -f "$STATE_THREAD_SAMPLE" "$STATE_THREAD_SAMPLE.tmp" "$STATE_THREAD_PENDING" "$STATE_THREAD_PENDING.tmp" \
-          "$STATE_THREAD_OBS" "$STATE_THREAD_OBS.tmp"
-    thread_compile_drop
-    rm -f "$STATE_THREAD_COMPILE_AUTO" "$STATE_THREAD_COMPILE_AUTO.tmp" \
-          "$STATE_THREAD_COMPILE_SUPPRESS" "$STATE_THREAD_COMPILE_SUPPRESS.tmp"
+    thread_auto_clear_runtime
     return 0
   fi
 
@@ -2031,7 +2031,7 @@ thread_summary_text() {
 # CLI: sched thread [status|apply]
 cmd_thread() {
   local _sub=${1:-status} _file _active=0 _i _pkg _thr _spec _mask _tid _name _amask _n=0 _mode
-  local _mactive="" _target="" _ticks=0 _rloaded=0 _tcount _applied_show=0
+  local _mactive="" _target="" _ticks=0 _rloaded=0
   local _cstat="" _nowc=0 _crem=0
   ensure_dirs || return 1
   case "$_sub" in

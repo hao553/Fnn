@@ -16,7 +16,7 @@ function jesc(s,   t) {
   return t
 }
 function jstr(s) { return "\"" jesc(s) "\"" }
-function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, out, ac, applied, cr, trimline, mode, target, sf, parts, np, cf, cl, cparts, cp) {
+function thread_json(   marker, rf, line, n, apps, i, lhs, pkg, applied, mode, target, sf, parts, np, cf, cl, cparts, cp) {
   marker = ENVIRON["PS_THREAD_ACTIVE"]
   rf = ""; mode = ""; target = ""
   if (marker != "") {
