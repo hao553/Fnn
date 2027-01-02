@@ -54,12 +54,6 @@ If you own one of these devices (or a device on the same platform), please test 
 ⚠️ Do not send IMEI / SN / phone number / address / passwords or other private data.
 Thanks to everyone willing to test and report.
 
-## Roadmap (not implemented yet)
-
-- **Next focus: screen (refresh rate + touch sampling rate)** — switching stability, whether touch sampling actually takes effect, and more device node candidates.
-- A fas-rs-like load / frame-rate driven dynamic frequency scheduler (auto CPU/GPU mode) is still an idea.
-- All Snapdragon 4-series models from 410 upward are covered (only 4 Gen 1 is hardware-verified). Wait for real-device feedback on the pre-adapted platforms and verify touch nodes / frequency tables with `sched detect`; GPU frequencies, cpuset cores and memory size are auto-detected where possible.
-
 ## Changelog
 
 ### v2.2.1
